@@ -23,7 +23,9 @@ void main() {
     for (final icon in icons) {
       expect(icon.color, anyOf(Colors.red, Colors.red.withValues(alpha:0.5)));
     }
-    for (final image in images) expect(image.color, Colors.red.withValues(alpha:0.5));
+    for (final image in images) {
+      expect(image.color, Colors.red.withValues(alpha: 0.5));
+    }
   });
 
   testWidgets('cycling icons remains bounded and disposal cancels the timer', (tester) async {
