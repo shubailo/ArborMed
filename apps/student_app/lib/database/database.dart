@@ -109,6 +109,18 @@ class AppDatabase extends _$AppDatabase {
     final storage = connection;
     if (storage is BrowserStorageConnection) {
       await storage.requirePersistentQueue(this);
+      await _ensureBrowserReceiptSchema();
+    }
+  }
+
+  Future<void> _ensureBrowserReceiptSchema() async {
+    final storage = connection;
+    if (storage is BrowserStorageConnection) {
+      await storage.ensureAdditiveSchema(
+        this,
+        compatiblePreviousVersion: 6,
+        createMissingTables: _createSubmissionReceipts,
+      );
     }
   }
 
@@ -199,16 +211,20 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// Clears only the outgoing account's cache. Its pending submissions remain available on return.
-  Future<void> clearUserCacheFor(int userId) => batch((batch) {
+  Future<void> clearUserCacheFor(int userId) async {
+    await _ensureBrowserReceiptSchema();
+    await batch((batch) {
         batch.customStatement('DELETE FROM submission_receipts WHERE user_id = ?', [userId]);
         batch.deleteWhere(topicProgress, (row) => row.userId.equals(userId));
         batch.deleteWhere(questionProgress, (row) => row.userId.equals(userId));
         batch.deleteWhere(userItems, (row) => row.userId.equals(userId));
       });
+  }
 
   /// Clears cached progress and inventory for every account.
   /// Sign-out uses [clearUserCacheFor]. Both methods retain queued submissions.
   Future<void> clearUserData() async {
+    await _ensureBrowserReceiptSchema();
     await batch((batch) {
       batch.customStatement('DELETE FROM submission_receipts');
       batch.deleteWhere(topicProgress, (row) => const Constant(true));

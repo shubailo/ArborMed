@@ -12,6 +12,7 @@ import 'package:arbor_med/core/api_exceptions.dart';
 
 import 'package:drift/native.dart';
 import 'package:arbor_med/features/quiz/providers/submission_queue.dart';
+import 'package:arbor_med/features/quiz/models/quiz_ui_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arbor_med/features/quiz/providers/quiz_controller.dart';
 import 'package:arbor_med/services/api_service.dart';
@@ -181,6 +182,47 @@ void main() {
       expect(controller.state.isAnswerChecked, false);
       expect(controller.state.levelProgress, 0.0);
       expect(controller.state.currentBloomLevel, 2);
+    });
+
+    test('a receipt persisted by another tab updates progress after advancing', () async {
+      final second = SubmissionQueue(database, mockApiService);
+      addTearDown(second.dispose);
+      final posted = Completer<String>();
+      final delayed = Completer<Map<String, dynamic>>();
+      addTearDown(() {
+        if (!delayed.isCompleted) delayed.complete({});
+      });
+      when(mockApiService.get(any)).thenAnswer((_) async => {
+        'id': 8, 'topic_slug': 'renal', 'streakProgress': 0.50,
+      });
+      Map<String, dynamic> receipt(String id) => {
+        'submissionId': id, 'isCorrect': true, 'topicSlug': 'renal',
+        'currentBloom': 2, 'streakProgress': 0.15, 'coinsEarned': 1,
+      };
+      when(mockApiService.post('/quiz/answer', any)).thenAnswer((call) async {
+        final id = call.positionalArguments[1]['submissionId'] as String;
+        if (posted.isCompleted) return receipt(id);
+        posted.complete(id);
+        return delayed.future;
+      });
+      controller = buildController(initialData: {
+        'id': 7, 'topic_slug': 'renal', 'correct_answer': 'A', 'streakProgress': 0.50,
+      });
+      final effects = <QuizEffect>[];
+      final subscription = controller.effects.listen(effects.add);
+      addTearDown(subscription.cancel);
+      controller.selectAnswer('A');
+      final submitting = controller.submitAnswer();
+      final id = await posted.future;
+      await controller.loadNextQuestion();
+      await second.flush();
+      delayed.complete(receipt(id));
+      await submitting;
+      expect(controller.state.currentQuestion?['id'], 8);
+      expect(controller.state.isAnswerChecked, isFalse);
+      expect(controller.state.levelProgress, 0.15);
+      expect(controller.state.currentBloomLevel, 2);
+      expect(effects.where((effect) => effect.type == QuizEffectType.coins), isEmpty);
     });
 
     test('a definitive rejection withdraws the local grade and a new question can be opened', () async {

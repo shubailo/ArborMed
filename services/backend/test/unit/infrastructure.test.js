@@ -1,5 +1,5 @@
 const { isAllowedOrigin } = require('../../src/config/origins');
-const { databaseOptions } = require('../../src/config/databaseOptions');
+const { databaseOptions, assertMigrationSession } = require('../../src/config/databaseOptions');
 
 test('limits browser origins to the configured sites and development loopback', () => {
   expect(isAllowedOrigin(undefined)).toBe(true);
@@ -35,4 +35,18 @@ test('malformed connection settings report a configuration error without the sup
   expect(() => databaseOptions({ DATABASE_URL: 'not-a-database-url' })).toThrow(/^Invalid DATABASE_URL$/);
   expect(() => databaseOptions({ DATABASE_URL: 'https://example.test/db' })).toThrow(/^Invalid DATABASE_URL$/);
   expect(() => databaseOptions({ NODE_ENV: 'production', DATABASE_URL: 'postgres:' })).toThrow(/^Invalid DATABASE_URL$/);
+});
+
+test('production requires a TCP host even when pg overrides it from query parameters', () => {
+  const options = url => databaseOptions({NODE_ENV:'production', DATABASE_URL:url});
+  expect(() => options('postgres://db.example.test/test?host=remote.invalid&host=%2Fvar%2Frun')).toThrow(/^Invalid DATABASE_URL$/);
+  expect(() => options('postgres://%2Fvar%2Frun/test')).toThrow(/^Invalid DATABASE_URL$/);
+  expect(options('postgres://db.example.test/test?host=pool.example.test').ssl.rejectUnauthorized).toBe(true);
+});
+
+test('migration commands reject the Supabase transaction pooler and accept session mode', () => {
+  expect(() => assertMigrationSession('postgres://aws-1-eu-west-1.pooler.supabase.com:6543/postgres')).toThrow(/session-mode/);
+  expect(() => assertMigrationSession('postgres://db.example.test/postgres?host=aws-1-eu-west-1.pooler.supabase.com&port=6543')).toThrow(/session-mode/);
+  expect(() => assertMigrationSession('postgres://aws-1-eu-west-1.pooler.supabase.com:5432/postgres')).not.toThrow();
+  expect(() => assertMigrationSession('postgres://127.0.0.1:6543/test')).not.toThrow();
 });

@@ -20,6 +20,8 @@ class QuizController extends ChangeNotifier {
   final SubmissionQueue _queue;
   late final StreamSubscription<Map<String, dynamic>> _receiptSubscription;
   String? _visibleSubmission;
+  final _unobservedReceipts = <String>{};
+  int _progressRevision = 0;
   double _progressBeforeAnswer = 0;
   String? _progressTopic;
   bool _disposed = false;
@@ -277,19 +279,23 @@ class QuizController extends ChangeNotifier {
     } catch (error) {
       if (_disposed || _apiService.userId != _userId || !identical(question, _state.currentQuestion)) return;
       _stopwatch.start();
-      final message = switch ((error is SubmissionStorageUnavailable, languageCode)) {
-        (true, 'hu') => 'Ez a böngésző nem tudja biztonságosan tárolni a választ. Nyisd meg az alkalmazást másik böngészőben.',
-        (true, _) => 'This browser cannot store your answer safely. Open the app in another browser.',
-        (false, 'hu') => 'A válasz mentése sikertelen. Próbáld újra.',
-        (false, _) => 'Could not save your answer. Please retry.',
+      final message = switch ((error, languageCode)) {
+        (BrowserSchemaUpgradeRequired(), 'hu') => 'Zárd be a többi ArborMed-lapot, majd töltsd újra ezt az oldalt a válasz mentéséhez.',
+        (BrowserSchemaUpgradeRequired(), _) => 'Close other ArborMed tabs and reload this page to save answers.',
+        (SubmissionStorageUnavailable(), 'hu') => 'Ez a böngésző nem tudja biztonságosan tárolni a választ. Nyisd meg az alkalmazást másik böngészőben.',
+        (SubmissionStorageUnavailable(), _) => 'This browser cannot store your answer safely. Open the app in another browser.',
+        (_, 'hu') => 'A válasz mentése sikertelen. Próbáld újra.',
+        (_, _) => 'Could not save your answer. Please retry.',
       };
       _state = _state.copyWith(isSubmitting: false, error: message);
       notifyListeners();
       return;
     }
+    final revision = _progressRevision;
     if (!_disposed && _apiService.userId == _userId && identical(question, _state.currentQuestion)) {
       _progressBeforeAnswer = _state.levelProgress;
       _visibleSubmission = id;
+      _unobservedReceipts.add(id);
       final correct = renderer.validateAnswer(answer, question['correct_answer'], question);
       _state = _state.copyWith(
         isAnswerChecked: true, isCorrect: correct,
@@ -300,14 +306,19 @@ class QuizController extends ChangeNotifier {
       notifyListeners();
     }
     await _queue.flush();
-    if (!_disposed && _visibleSubmission == id) {
+    if (!_disposed && _unobservedReceipts.contains(id)) {
       try {
         final stored = await _queue.readReceipt(_userId, id);
-        if (stored != null && _visibleSubmission == id) _applyReceipt(stored);
+        if (stored != null && _unobservedReceipts.contains(id) &&
+            (_visibleSubmission == id ||
+                (_visibleSubmission == null && _progressRevision == revision))) {
+          _applyReceipt(stored);
+        }
       } catch (error) {
         debugPrint('Quiz receipt lookup failed: ${error.runtimeType}');
       }
     }
+    _unobservedReceipts.remove(id);
     if (!_disposed && _visibleSubmission == id && _state.isSubmitting) {
       _state = _state.copyWith(isSubmitting: false);
       notifyListeners();
@@ -316,10 +327,12 @@ class QuizController extends ChangeNotifier {
 
   void _applyReceipt(Map<String, dynamic> receipt) {
     if (_disposed || _apiService.userId != _userId) return;
+    _unobservedReceipts.remove(receipt['submissionId']);
     if (!receipt.containsKey('error')) _selection?.invalidate();
     if (receipt['submissionId'] != _visibleSubmission) {
       if (_visibleSubmission == null && _progressTopic != null &&
           receipt['topicSlug'] == _progressTopic && !receipt.containsKey('error')) {
+        _progressRevision++;
         _state = _state.copyWith(
           levelProgress: (receipt['streakProgress'] as num?)?.toDouble(),
           currentBloomLevel: (receipt['currentBloom'] as num?)?.toInt(),
@@ -342,6 +355,7 @@ class QuizController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    _progressRevision++;
     _state = _state.copyWith(
       isSubmitting: false,
       isCorrect: receipt['isCorrect'] as bool,

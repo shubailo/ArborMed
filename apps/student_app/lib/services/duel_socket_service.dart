@@ -9,6 +9,7 @@ class DuelSocketService {
   final String _baseUrl;
   String? _token;
   int? _pendingWager;
+  String? _pendingResult;
 
   // Stream Controllers for exposed events
   final _connectionController = StreamController<bool>.broadcast();
@@ -54,11 +55,17 @@ class DuelSocketService {
       .build());
 
     _socket!.onConnect((_) {
+      if (_socket == null || (_token ?? '').isEmpty) return;
       debugPrint('Duel Socket connected: ${_socket!.id}');
       final wager = _pendingWager;
       _pendingWager = null;
       if (wager != null) _emitJoin(wager);
       _connectionController.add(true);
+      // Let a subscriber's reconnect request consume the pending lookup first.
+      scheduleMicrotask(() {
+        final match = _pendingResult;
+        if (match != null && isConnected) requestResult(match, _token);
+      });
     });
 
     _socket!.onDisconnect((_) {
@@ -99,18 +106,25 @@ class DuelSocketService {
       final message = data is Map ? data['message'] : data;
       _errorController.add(message is String ? message : 'Unknown socket error');
     });
-    _socket!.connect();
+    if ((_token ?? '').isNotEmpty) _socket!.connect();
   }
 
   void setToken(String? token) {
+    if (_socket == null) return;
     if (_token == token) return;
     _token = token;
     _socket?.auth = {'token': token};
-    if (token == null || token.isEmpty) _pendingWager = null;
-    if (token != null && token.isNotEmpty && !isConnected) _socket?.connect();
+    if (token == null || token.isEmpty) {
+      _pendingWager = null;
+      _pendingResult = null;
+      _socket?.disconnect();
+    } else if (!isConnected) {
+      _socket?.connect();
+    }
   }
 
   void joinQueue(int wager, String? token) {
+    if (_socket == null) return;
     if (token == null || token.isEmpty) {
       _pendingWager = null;
       _errorController.add('Sign in to join a duel.');
@@ -144,16 +158,26 @@ class DuelSocketService {
   }
 
   void requestResult(String matchId, String? token) {
-    setToken(token);
-    if (isConnected) {
-      _socket!.emit('duel_result_request', {'matchId': matchId, 'token': token});
+    final socket = _socket;
+    if (socket == null) return;
+    if (token == null || token.isEmpty) {
+      setToken(token);
+      return;
+    }
+    _pendingResult = matchId;
+    if (socket.connected) {
+      setToken(token);
+      _pendingResult = null;
+      socket.emit('duel_result_request', {'matchId': matchId, 'token': token});
+    } else if (_token == token) {
+      socket.connect();
     } else {
-      _socket?.connect();
+      setToken(token);
     }
   }
 
   void submitAnswer(String matchId, String questionId, dynamic answer) {
-    if (!isConnected) return;
+    if (!isConnected || (_token ?? '').isEmpty) return;
     _socket!.emit('submit_answer', {
       'matchId': matchId,
       'questionId': questionId,
@@ -162,8 +186,12 @@ class DuelSocketService {
   }
 
   void dispose() {
+    final socket = _socket;
+    if (socket == null) return;
+    _socket = null;
     _pendingWager = null;
-    _socket?.dispose();
+    _pendingResult = null;
+    socket.dispose();
     _connectionController.close();
     _matchFoundController.close();
     _queueJoinedController.close();

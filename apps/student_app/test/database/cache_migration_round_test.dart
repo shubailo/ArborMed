@@ -40,6 +40,24 @@ void main() {
             .data['user_version'],
         7);
   });
+  test('upgrading version 6 preserves offline submissions for the new receipt table', () async {
+    final db = open((raw) {
+      raw.execute('''
+        CREATE TABLE pending_submissions (
+          sequence INTEGER PRIMARY KEY, submission_id TEXT NOT NULL UNIQUE,
+          user_id INTEGER NOT NULL, topic_slug TEXT NOT NULL, payload TEXT NOT NULL,
+          created_at INTEGER NOT NULL, failure TEXT
+        );
+        INSERT INTO pending_submissions (submission_id,user_id,topic_slug,payload,created_at)
+          VALUES ('existing',1,'renal','{}',1);
+        PRAGMA user_version=6;
+      ''');
+    });
+    expect(await db.customSelect('SELECT * FROM submission_receipts').get(), isEmpty);
+    final queued = await db.customSelect('SELECT submission_id FROM pending_submissions').getSingle();
+    expect(queued.read<String>('submission_id'), 'existing');
+  });
+
   test('an older app refuses to stamp a newer database with its own version',
       () async {
     final db = open((raw) => raw.execute('PRAGMA user_version=99'));

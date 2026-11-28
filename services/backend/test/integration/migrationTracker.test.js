@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { Client } = require('pg');
-const { migrate } = require('../../src/scripts/migrate');
+const { migrate, planMigrations } = require('../../src/scripts/migrate');
 
 const postgres = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 postgres('forward migrations on PostgreSQL', () => {
@@ -42,8 +42,9 @@ postgres('forward migrations on PostgreSQL', () => {
     test('requires an explicit baseline, runs each forward file once, normalizes line endings and detects edits', async () => {
         const sql = 'CREATE TABLE first_applied (value int);\nINSERT INTO first_applied VALUES (3);\n';
         await write(first, sql);
+        await expect(planMigrations(pg, { dir })).rejects.toThrow(/baseline/i);
         await expect(apply()).rejects.toThrow(/baseline/i);
-        expect(await installed()).toEqual([]);
+        expect((await pg.query("SELECT to_regclass('pg_temp.arbormed_schema_migrations') AS ledger")).rows[0].ledger).toBeNull();
         await baseline();
         await apply();
         await write(first, sql.replace(/\n/g, '\r\n'));
@@ -57,13 +58,65 @@ postgres('forward migrations on PostgreSQL', () => {
         await baseline();
         await write(first, 'CREATE TABLE first_applied(value int)');
         await write(second, 'CREATE TABLE second_applied(value int); INSERT INTO missing_fixture_table VALUES (1)');
+        await expect(planMigrations(pg, { dir })).resolves.toEqual([first, second]);
         await expect(apply()).rejects.toThrow(/061_second/);
         expect(await installed()).toContain(first);
         expect(await installed()).not.toContain(second);
         expect((await pg.query("SELECT to_regclass('pg_temp.second_applied') AS t")).rows[0].t).toBeNull();
         await write(second, 'CREATE TABLE second_applied(value int)');
+        await expect(planMigrations(pg, { dir })).resolves.toEqual([second]);
         await apply();
         expect(await installed()).toContain(second);
+    });
+
+    test('resuming after a lost commit acknowledgement skips SQL already committed', async () => {
+        await baseline();
+        await write(first, 'CREATE TABLE first_applied(value int); INSERT INTO first_applied VALUES (1)');
+        await write(second, 'CREATE TABLE second_applied(value int)');
+        let writingFirst = false;
+        let lost = false;
+        const connection = {query: async (sql, params) => {
+            const result = await pg.query(sql, params);
+            if (sql.startsWith('INSERT INTO arbormed_schema_migrations') && params[0] === first) writingFirst = true;
+            if (sql === 'COMMIT' && writingFirst && !lost) {
+                lost = true;
+                throw new Error('Commit acknowledgement lost');
+            }
+            return result;
+        }};
+        await expect(migrate(connection, {dir})).rejects.toThrow(first);
+        await expect(planMigrations(pg, {dir})).resolves.toEqual([second]);
+        await apply();
+        expect((await pg.query('SELECT * FROM first_applied')).rows).toEqual([{value:1}]);
+        await expect(planMigrations(pg, {dir})).resolves.toEqual([]);
+    });
+
+    test('a database session change stops migration SQL before writes', async () => {
+        await baseline();
+        await write(first, 'CREATE TABLE first_applied(value int)');
+        const connection = {query: async (sql, params) => {
+            const result = await pg.query(sql, params);
+            if (sql === 'SELECT pg_backend_pid() AS backend') {
+                return { rows: [{ backend: result.rows[0].backend + 1 }] };
+            }
+            return result;
+        }};
+        await expect(migrate(connection, {dir})).rejects.toThrow(/lost its database session/i);
+        await expect(planMigrations(pg, {dir})).resolves.toEqual([first]);
+        expect((await pg.query("SELECT to_regclass('pg_temp.first_applied') AS t")).rows[0].t).toBeNull();
+    });
+
+    test('an invalid baseline refuses planning and applying without changing permissions', async () => {
+        await baseline();
+        await pg.query("UPDATE arbormed_schema_migrations SET checksum = 'wrong'");
+        await pg.query('ALTER TABLE arbormed_schema_migrations DISABLE ROW LEVEL SECURITY');
+        await write(first, 'CREATE TABLE first_applied(value int)');
+        await expect(planMigrations(pg, {dir})).rejects.toThrow(/invalid recorded migration baseline/i);
+        await expect(apply()).rejects.toThrow(/invalid recorded migration baseline/i);
+        await expect(baseline()).rejects.toThrow(/invalid recorded migration baseline/i);
+        const {rows:[ledger]} = await pg.query("SELECT relrowsecurity FROM pg_class WHERE oid = 'arbormed_schema_migrations'::regclass");
+        expect(ledger.relrowsecurity).toBe(false);
+        expect(await installed()).not.toContain(first);
     });
 
     test('rejects duplicate versions before installing either file', async () => {

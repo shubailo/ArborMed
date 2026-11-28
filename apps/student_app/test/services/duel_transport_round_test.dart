@@ -26,6 +26,13 @@ class _Socket extends Fake implements io.Socket {
     return this;
   }
 
+  @override
+  io.Socket disconnect() {
+    connected = false;
+    handlers['disconnect']?.call(null);
+    return this;
+  }
+
   void ready() {
     connected = true;
     handlers['connect']!(null);
@@ -138,6 +145,37 @@ void main() {
     wire.ready();
     expect(wire.sent, isEmpty);
   });
+  test('a pending result is requested once after reconnect with the current token', () async {
+    service.requestResult('match', 'fixture');
+    service.setToken('renewed');
+    final resumed = service.connectionStream.where((connected) => connected).first;
+    wire.ready();
+    await resumed;
+    await Future<void>.delayed(Duration.zero);
+    expect(wire.sent.single.key, 'duel_result_request');
+    expect(wire.sent.single.value, {'matchId': 'match', 'token': 'renewed'});
+  });
+
+  test('the reconnect listener and queued lookup send one request together', () async {
+    service.requestResult('match', 'fixture');
+    final sub = service.connectionStream.where((connected) => connected).listen((_) {
+      service.requestResult('match', 'fixture');
+    });
+    addTearDown(sub.cancel);
+    wire.ready();
+    await Future<void>.delayed(Duration.zero);
+    expect(wire.sent.single.key, 'duel_result_request');
+  });
+
+  test('clearing the credential drops pending recovery and prevents sending answers', () async {
+    service.requestResult('match', 'fixture');
+    service.setToken(null);
+    wire.ready();
+    service.submitAnswer('match', 'q', 'A');
+    await Future<void>.delayed(Duration.zero);
+    expect(wire.sent, isEmpty);
+  });
+
   test('an unreadable socket event cannot interrupt the next valid update',
       () async {
     final time = service.timeSyncStream.first;

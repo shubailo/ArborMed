@@ -20,10 +20,10 @@ QueryExecutor openConnection() => BrowserStorageConnection(() async {
         WasmStorageImplementation.sharedIndexedDb,
       ].firstWhere(
         (candidate) => probe.availableStorages.contains(candidate) &&
-            (existing.isEmpty || existing.contains(candidate.storageApi)),
+            canOpenPersistentBrowserStorage(existing, candidate.storageApi),
         orElse: () => WasmStorageImplementation.inMemory,
       );
-      // Keep an existing database intact when its storage cannot be shared safely.
+      // Preserve both copies if earlier browser versions populated different storage APIs.
       final executor = await probe.open(implementation, name);
       return (
         executor: executor,

@@ -1,10 +1,10 @@
 const { createHash } = require('node:crypto');
-const fs = require('node:fs/promises');
 const { readdirSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 
 const directory = path.join(__dirname, '../../migrations');
 const baseline = '050_verified_legacy_schema';
+const baselineChecksum = 'operator-verified';
 const lockId = 185872925;
 
 function forwardMigrations(dir = directory) {
@@ -17,9 +17,57 @@ function checksumOf(sql) {
   return createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex');
 }
 
+function loadMigrations(dir) {
+  const versions = new Set();
+  return forwardMigrations(dir).map(file => {
+    const version = Number(file.slice(0, 3));
+    if (versions.has(version)) throw new Error('Duplicate migration version ' + version);
+    versions.add(version);
+    const sql = readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n');
+    return { file, version, sql, checksum: checksumOf(sql) };
+  });
+}
+
 function releaseMigrations(dir = directory) {
-  return [[baseline, 'operator-verified'], ...forwardMigrations(dir).map(file =>
-    [file, checksumOf(readFileSync(path.join(dir, file), 'utf8'))])];
+  return [[baseline, baselineChecksum], ...loadMigrations(dir).map(({ file, checksum }) => [file, checksum])];
+}
+
+async function readApplied(client) {
+  const { rows: [ledger] } = await client.query("SELECT to_regclass('arbormed_schema_migrations') AS ledger");
+  if (!ledger.ledger) return new Map();
+  const { rows } = await client.query('SELECT filename, checksum FROM arbormed_schema_migrations');
+  return new Map(rows.map(row => [row.filename, row.checksum]));
+}
+
+function checkBaseline(applied) {
+  if (applied.has(baseline) && applied.get(baseline) !== baselineChecksum) {
+    throw new Error('Invalid recorded migration baseline: ' + baseline);
+  }
+}
+
+function pendingMigrations(applied, migrations) {
+  checkBaseline(applied);
+  if (!applied.has(baseline)) {
+    throw new Error('Restore or verify the legacy schema, then run npm run migrate -- --baseline.');
+  }
+  const known = new Set(migrations.map(({ file }) => file));
+  for (const file of applied.keys()) {
+    if (file !== baseline && !known.has(file)) throw new Error('Applied migration is missing: ' + file);
+  }
+  const latest = Math.max(50, ...migrations.filter(({file}) => applied.has(file)).map(({version}) => version));
+  return migrations.filter(({ file, version, checksum }) => {
+    if (applied.has(file)) {
+      if (applied.get(file) !== checksum) throw new Error('Applied migration changed: ' + file);
+      return false;
+    }
+    if (version <= latest) throw new Error('Out-of-order migration: ' + file);
+    return true;
+  });
+}
+
+async function planMigrations(client, { dir = directory } = {}) {
+  const migrations = loadMigrations(dir);
+  return pendingMigrations(await readApplied(client), migrations).map(({ file }) => file);
 }
 
 async function readMigrationStatus(client, manifest = releaseMigrations()) {
@@ -37,9 +85,11 @@ async function readMigrationStatus(client, manifest = releaseMigrations()) {
   return state;
 }
 
-async function transaction(client, work) {
+async function transaction(client, backend, work) {
   await client.query('BEGIN');
   try {
+    const { rows: [session] } = await client.query('SELECT pg_backend_pid() AS backend');
+    if (session.backend !== backend) throw new Error('Migration lost its database session. Use a direct or session-mode connection.');
     await work();
     await client.query('COMMIT');
   } catch (err) {
@@ -49,58 +99,48 @@ async function transaction(client, work) {
   }
 }
 
+async function protectLedger(client) {
+  await client.query(`ALTER TABLE arbormed_schema_migrations ENABLE ROW LEVEL SECURITY;
+    REVOKE ALL ON arbormed_schema_migrations FROM PUBLIC;
+    DO $permissions$ BEGIN
+      IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON arbormed_schema_migrations FROM anon; END IF;
+      IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON arbormed_schema_migrations FROM authenticated; END IF;
+    END $permissions$`);
+}
+
 async function migrate(client, { baselineOnly = false, dir = directory } = {}) {
+  const migrations = baselineOnly ? [] : loadMigrations(dir);
   // One session owns the lock until all pending files are applied.
-  const { rows: [lock] } = await client.query('SELECT pg_try_advisory_lock($1) AS acquired', [lockId]);
+  const { rows: [lock] } = await client.query(
+    'SELECT pg_try_advisory_lock($1) AS acquired, pg_backend_pid() AS backend', [lockId]);
   if (!lock.acquired) throw new Error('Another migration is running. Retry after it finishes.');
   let failed = false;
   try {
-    await client.query(`CREATE TABLE IF NOT EXISTS arbormed_schema_migrations (
-      filename text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-    )`);
-    await client.query(`ALTER TABLE arbormed_schema_migrations ENABLE ROW LEVEL SECURITY;
-      REVOKE ALL ON arbormed_schema_migrations FROM PUBLIC;
-      DO $permissions$ BEGIN
-        IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON arbormed_schema_migrations FROM anon; END IF;
-        IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON arbormed_schema_migrations FROM authenticated; END IF;
-      END $permissions$`);
-    const applied = new Map((await client.query('SELECT filename, checksum FROM arbormed_schema_migrations'))
-      .rows.map(row => [row.filename, row.checksum]));
-    if (!applied.has(baseline)) {
-      if (!baselineOnly) throw new Error('Restore or verify the legacy schema, then run npm run migrate -- --baseline.');
-      // Detect an empty or obviously incompatible database before recording the operator-reviewed baseline.
-      await client.query(`SELECT u.id, u.coins, u.password_hash, u.is_email_verified, t.revoked,
-          q.metadata, r.user_id, p.user_id, s.user_id
-        FROM users u, refresh_tokens t, questions q, responses r, user_topic_progress p, quiz_sessions s LIMIT 0`);
-      await client.query('INSERT INTO arbormed_schema_migrations(filename, checksum) VALUES ($1,$2)',
-        [baseline, 'operator-verified']);
+    const applied = await readApplied(client);
+    if (baselineOnly) {
+      checkBaseline(applied);
+      if (!applied.has(baseline) && applied.size) throw new Error('Cannot record a baseline over existing forward migrations.');
+      await transaction(client, lock.backend, async () => {
+        if (!applied.has(baseline)) {
+          // Verify the legacy schema before recording the operator-reviewed baseline.
+          await client.query(`SELECT u.id, u.coins, u.password_hash, u.is_email_verified, t.revoked,
+            q.metadata, r.user_id, p.user_id, s.user_id
+          FROM users u, refresh_tokens t, questions q, responses r, user_topic_progress p, quiz_sessions s LIMIT 0`);
+          await client.query(`CREATE TABLE IF NOT EXISTS arbormed_schema_migrations (
+            filename text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
+          )`);
+          await client.query('INSERT INTO arbormed_schema_migrations(filename, checksum) VALUES ($1,$2)',
+            [baseline, baselineChecksum]);
+        }
+        await protectLedger(client);
+      });
+      return;
     }
-    if (baselineOnly) return;
-    const files = forwardMigrations(dir);
-    const versions = new Set();
-    for (const file of files) {
-      const version = file.slice(0, 3);
-      if (versions.has(version)) throw new Error('Duplicate migration version ' + version);
-      versions.add(version);
-    }
-    const pending = [];
-    for (const historical of applied.keys()) {
-      if (historical !== baseline && !files.includes(historical)) throw new Error('Applied migration is missing: ' + historical);
-    }
-    const latest = Math.max(50, ...[...applied.keys()].map(name => Number(name.slice(0, 3))));
-    for (const file of files) {
-      const sql = (await fs.readFile(path.join(dir, file), 'utf8')).replace(/\r\n/g, '\n');
-      const checksum = checksumOf(sql);
-      if (applied.has(file)) {
-        if (applied.get(file) !== checksum) throw new Error('Applied migration changed: ' + file);
-      } else {
-        if (Number(file.slice(0, 3)) <= latest) throw new Error('Out-of-order migration: ' + file);
-        pending.push({ file, sql, checksum });
-      }
-    }
+    const pending = pendingMigrations(applied, migrations);
+    await transaction(client, lock.backend, () => protectLedger(client));
     for (const { file, sql, checksum } of pending) {
       try {
-        await transaction(client, async () => {
+        await transaction(client, lock.backend, async () => {
           await client.query(sql);
           await client.query('INSERT INTO arbormed_schema_migrations(filename, checksum) VALUES ($1,$2)', [file, checksum]);
         });
@@ -124,33 +164,39 @@ async function migrate(client, { baselineOnly = false, dir = directory } = {}) {
 
 if (require.main === module) {
   require('dotenv').config({ path: path.join(__dirname, '../../.env') });
-  const { Pool } = require('pg');
-  const { databaseOptions } = require('../config/databaseOptions');
+  const { Client } = require('pg');
+  const { databaseOptions, assertMigrationSession } = require('../config/databaseOptions');
   const args = process.argv.slice(2);
   const check = args.length === 1 && args[0] === '--check';
-  const pool = new Pool({ ...databaseOptions({
-    ...process.env, DATABASE_URL: check ? process.env.DATABASE_URL : process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL,
-  }), connectionTimeoutMillis: 10000, query_timeout: check ? 10000 : 0 });
+  const plan = args.length === 1 && args[0] === '--plan';
+  const baselineOnly = args.length === 1 && args[0] === '--baseline';
   (async () => {
-    if (args.length && !check && (args.length !== 1 || args[0] !== '--baseline')) {
-      throw new Error('Usage: npm run migrate [-- --baseline|--check]');
+    if (args.length && !check && !plan && !baselineOnly) {
+      throw new Error('Usage: npm run migrate [-- --baseline|--check|--plan]');
     }
-    const client = await pool.connect();
+    const url = check ? process.env.DATABASE_URL : process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL;
+    if (!url) throw new Error('A database URL is required for migration commands');
+    const options = databaseOptions({ ...process.env, DATABASE_URL: url });
+    if (!check && !plan) assertMigrationSession(options.connectionString);
+    const client = new Client({ ...options, connectionTimeoutMillis: 10000, query_timeout: check || plan ? 10000 : 0 });
     try {
+      await client.connect();
       if (check) {
         const { ready, missing, changed } = await readMigrationStatus(client);
         console.log(JSON.stringify({ ready, missing, changed }));
         if (!ready) process.exitCode = 1;
+      } else if (plan) {
+        console.log(JSON.stringify({ pending: await planMigrations(client) }));
       } else {
-        await migrate(client, { baselineOnly: args.length === 1 });
+        await migrate(client, { baselineOnly });
       }
     }
-    finally { client.release(); }
+    finally { await client.end(); }
   })().catch(error => {
     console.error(check ? 'Migration check failed: ' + (error.code || error.name) : error.message,
       check ? '' : error.cause?.message || '');
     process.exitCode = 1;
-  }).finally(() => pool.end());
+  });
 }
 
-module.exports = { migrate, forwardMigrations, releaseMigrations, readMigrationStatus, baseline };
+module.exports = { migrate, forwardMigrations, releaseMigrations, readMigrationStatus, planMigrations, baseline };
