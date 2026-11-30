@@ -298,7 +298,8 @@ async function sendReceipt(socket, matchId, token) {
   try {
     const row = await wallet.receipt(matchId, socket.userId, session);
     socket.emit('duel_result', {matchId, status: !row ? 'unknown' : row.payout === null ? 'pending' : 'closed',
-      ...(row && { wager: row.wager, potWon: row.payout })});
+      ...(row && { wager: row.wager, potWon: row.payout }),
+      ...(row?.payout != null && row.finalScores)});
   } catch (error) {
     logger.error('Unable to read duel result', error);
     socket.emit('duel_result', {matchId, status:'retry'});
@@ -308,11 +309,16 @@ async function sendReceipt(socket, matchId, token) {
 async function settle(match, result) {
   try {
     const winnerId = match[result]?.socket.userId || null;
-    const paid = await wallet.settlePayouts(match.id, result === 'draw' ? 'draw' : 'win', winnerId);
     const roles = match.p2 ? ['p1', 'p2'] : ['p1'];
+    const scoresByUser = match.cancelled ? null : Object.fromEntries(roles.map(role => [
+      match[role].socket.userId,
+      { myScore: match.scores[role], opScore: match.scores[role === 'p1' ? 'p2' : 'p1'] }
+    ]));
+    const paid = await wallet.settlePayouts(match.id, result === 'draw' ? 'draw' : 'win', winnerId, scoresByUser);
     const receipts = await Promise.all(roles.map(role => {
       const userId = match[role].socket.userId;
-      return paid.find(row => row.user_id === userId) ?? wallet.receipt(match.id, userId);
+      const payment = paid.find(row => row.user_id === userId);
+      return payment ? { payout: payment.payout, finalScores: scoresByUser?.[userId] } : wallet.receipt(match.id, userId);
     }));
     if (receipts.some(row => row && row.payout === null)) {
       // The hold has expired but the durable refund has not run yet.
@@ -323,14 +329,15 @@ async function settle(match, result) {
       const p = match[role];
       const expected = result === 'draw' ? p.wager : result === role ? p.wager * 2 : 0;
       const actual = receipts[index]?.payout;
+      const finalScores = receipts[index]?.finalScores;
       forget(p);
       if (actual === p.wager && match.cancelled) {
         p.socket.emit('queue_left', {refundedWager: p.wager});
-      } else if (actual === expected) {
+      } else if (actual === expected && (actual !== p.wager || finalScores)) {
         io.to(p.socket.id).emit('game_over', {
           matchId: match.id, winner: result, isWinner: result === role, isDraw: result === 'draw',
           potWon: actual,
-          wager: p.wager, myScore: match.scores[role], opScore: match.scores[role === 'p1' ? 'p2' : 'p1']
+          wager: p.wager, ...finalScores
         });
       } else if (actual === p.wager) {
         p.socket.emit('game_over', {matchId: match.id, winner:'draw', isDraw:true, refunded:true, wager:p.wager, potWon:actual});

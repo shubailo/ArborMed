@@ -61,10 +61,11 @@ async function start(matchId, holds, amount) {
 
 // Updating the ledger and crediting balances in one statement means competing
 // refunds and settlements can only pay rows that the winning operation closed.
-async function close(where, payout, values) {
+async function close(where, payout, values, scoresParam) {
+  const scores = scoresParam ? `, final_scores = $${scoresParam}::jsonb -> user_id::text` : '';
   const result = await db.query(
     `WITH closed AS (
-       UPDATE duel_wagers SET payout = ${payout}, closed_at = NOW()
+       UPDATE duel_wagers SET payout = ${payout}, closed_at = NOW()${scores}
        WHERE closed_at IS NULL AND ${where} RETURNING user_id, payout
      ), credits AS (
        SELECT user_id, SUM(payout)::integer AS total FROM closed GROUP BY user_id
@@ -80,7 +81,7 @@ async function cancel(id, unannouncedMatchId = null) {
   return (await close('id = $1 AND (match_id IS NULL OR match_id = $2)', 'amount', [id, unannouncedMatchId])).length > 0;
 }
 
-function settlePayouts(matchId, outcome, winnerId) {
+function settlePayouts(matchId, outcome, winnerId, scoresByUser = null) {
   // Recovery may skip a locked wager and refund its opponent first. Lock the
   // whole match before deciding whether any player can still receive a win.
   // clock_timestamp() checks the deadline after a lock wait, even in a long transaction.
@@ -96,11 +97,11 @@ function settlePayouts(matchId, outcome, winnerId) {
     FROM (SELECT user_id, closed_at, expires_at FROM duel_wagers
           WHERE match_id = $1 ORDER BY id FOR UPDATE) AS locked
   )`;
-  if (outcome === 'draw') return close(eligibleMatch, 'amount', [matchId]);
+  if (outcome === 'draw') return close(eligibleMatch, 'amount', [matchId, scoresByUser], 2);
   if (outcome !== 'win') throw new Error('Unknown duel outcome');
   // A null winner identifies the server's bot, which has no wallet.
   return close(eligibleMatch,
-    'CASE WHEN user_id = $2 THEN amount * 2 ELSE 0 END', [matchId, winnerId]);
+    'CASE WHEN user_id = $2 THEN amount * 2 ELSE 0 END', [matchId, winnerId, scoresByUser], 3);
 }
 
 async function settle(matchId, outcome, winnerId) {
@@ -114,11 +115,13 @@ async function receipt(matchId, userId, session) {
   const grant = session?.sessionId === undefined ? '' : activeSessionGrant('$2', '$4');
   if (grant) params.push(session.sessionId);
   const { rows } = await db.query(
-    `SELECT amount AS wager, payout FROM duel_wagers WHERE match_id = $1 AND user_id = $2${session ?
+    `SELECT amount AS wager, payout, final_scores FROM duel_wagers WHERE match_id = $1 AND user_id = $2${session ?
       ' AND EXISTS (SELECT FROM users WHERE id = $2 AND is_email_verified IS NOT FALSE AND email_session_version::text IS NOT DISTINCT FROM $3)' : ''}${grant}`,
     params
   );
-  return rows[0];
+  const row = rows[0];
+  if (!row) return undefined;
+  return { wager: row.wager, payout: row.payout, ...(row.final_scores && { finalScores: row.final_scores }) };
 }
 
 async function recoverExpired() {

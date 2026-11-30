@@ -26,7 +26,9 @@ run('concurrent duel wallet operations on separate PostgreSQL connections', () =
       CREATE TABLE user_claimed_quests(user_id int, quest_id text);
       CREATE TABLE room_likes(liker_id int, receiver_id int);
       INSERT INTO users VALUES (1,100), (2,100)`);
-    await pool.query(readFileSync(join(__dirname, '../../migrations/061_duel_wagers.sql'), 'utf8'));
+    for (const migration of ['061_duel_wagers.sql', '073_duel_final_scores.sql']) {
+      await pool.query(readFileSync(join(__dirname, '../../migrations', migration), 'utf8'));
+    }
     db.query.mockImplementation((...args) => pool.query(...args));
     db.pool.connect.mockImplementation(() => pool.connect());
   });
@@ -111,7 +113,9 @@ run('concurrent duel wallet operations on separate PostgreSQL connections', () =
     try {
       await gate.query('BEGIN');
       await gate.query('SELECT id FROM duel_wagers WHERE id=$1 FOR UPDATE',[holds[0]]);
-      settlement = wallet.settlePayouts(match,'win',111);
+      settlement = wallet.settlePayouts(match, 'win', 111, {
+        111: { myScore: 4, opScore: 1 }, 112: { myScore: 1, opScore: 4 }
+      });
       const deadline = Date.now()+5000;
       while (!(await admin.query("SELECT FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock'",[schema])).rowCount) {
         if (Date.now() > deadline) throw new Error('Settlement did not reach the locked wager');

@@ -139,6 +139,46 @@ void main() {
     expect(await duel.resultBalanceRefresh, isTrue);
   });
 
+  testWidgets('reconnect restores participant-relative scores and recognizes a draw', (tester) async {
+    await start(tester);
+    transport.connection.add(false);
+    transport.connection.add(true);
+    await tester.pump();
+
+    transport.receipt.add({
+      'matchId': 'm', 'status': 'closed', 'wager': 10, 'potWon': 20,
+      'myScore': 3, 'opScore': 0,
+    });
+    await tester.pump();
+    expect(duel.winner, 'p2');
+    expect(duel.hasFinalScores, isTrue);
+    expect([duel.p1Score, duel.p2Score], [0, 3]);
+
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: duel),
+        ChangeNotifierProvider(create: (_) => ThemeService()),
+      ],
+      child: const MaterialApp(home: DuelGameScreen()),
+    ));
+    expect(find.text('YOUR SCORE'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+    expect(find.text('0'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await start(tester);
+    transport.connection.add(false);
+    await tester.pump();
+    transport.receipt.add({
+      'matchId': 'm', 'status': 'closed', 'wager': 10, 'potWon': 10,
+      'myScore': 0, 'opScore': 0,
+    });
+    await tester.pump();
+    expect(duel.winner, 'draw');
+    expect(duel.hasFinalScores, isTrue);
+  });
+
   testWidgets('a failed wallet read preserves the finished duel', (tester) async {
     await start(tester, refreshWallet: () async => throw StateError('offline'));
     transport.over.add({'matchId': 'm', 'winner': 'p2', 'potWon': 20});

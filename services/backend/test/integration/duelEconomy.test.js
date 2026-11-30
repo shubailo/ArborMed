@@ -25,8 +25,9 @@ run('duel ledger and daily reward transactions', () => {
       CREATE TEMP TABLE quiz_sessions(id int, user_id int, started_at timestamptz DEFAULT NOW(), completed_at timestamptz);
       CREATE TEMP TABLE user_claimed_quests(user_id int, quest_id text, claimed_at timestamptz DEFAULT NOW(),
         PRIMARY KEY(user_id, quest_id));`);
-    const migration = readFileSync(join(__dirname, '../../migrations/061_duel_wagers.sql'), 'utf8');
-    await pg.query(migration);
+    for (const migration of ['061_duel_wagers.sql', '073_duel_final_scores.sql']) {
+      await pg.query(readFileSync(join(__dirname, '../../migrations', migration), 'utf8'));
+    }
     db.query.mockImplementation((...args) => pg.query(...args));
     db.pool.connect.mockResolvedValue({query: (...args) => pg.query(...args), release() {}});
   });
@@ -34,6 +35,26 @@ run('duel ledger and daily reward transactions', () => {
   beforeEach(async () => {
     await pg.query('TRUNCATE duel_wagers, users, responses, quiz_sessions, user_claimed_quests');
     await pg.query('INSERT INTO users VALUES (1, 100), (2, 100)');
+  });
+
+  it.each(['win', 'draw'])('persists participant scores once with a %s payout', async outcome => {
+    const match = randomUUID(), a = randomUUID(), b = randomUUID();
+    await wallet.reserve(a, 1, 10);
+    await wallet.reserve(b, 2, 10);
+    await wallet.start(match, [a, b], 10);
+    const mine = { myScore: 2, opScore: outcome === 'win' ? 0 : 2 };
+    const theirs = { myScore: mine.opScore, opScore: mine.myScore };
+    const winner = outcome === 'win' ? 1 : null;
+    await wallet.settlePayouts(match, outcome, winner, { 1: mine, 2: theirs });
+    expect(await wallet.settlePayouts(match, outcome, winner, {
+      1: { myScore: 9, opScore: 9 }
+    })).toEqual([]);
+    const p1 = outcome === 'win' ? 20 : 10;
+    const p2 = 20 - p1;
+    expect(await wallet.receipt(match, 1)).toEqual({ wager: 10, payout: p1, finalScores: mine });
+    expect(await wallet.receipt(match, 2)).toEqual({ wager: 10, payout: p2, finalScores: theirs });
+    expect(await profile(1)).toBe(90 + p1);
+    expect(await profile(2)).toBe(90 + p2);
   });
 
   it('binds authenticated reservations and receipts to both account and session version', async () => {

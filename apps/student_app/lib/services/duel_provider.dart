@@ -174,11 +174,7 @@ class DuelProvider with ChangeNotifier {
         _awaitReceipt();
         return;
       }
-      _hasFinalScores = data['myScore'] is int && data['opScore'] is int;
-      if (_hasFinalScores) {
-        _p1Score = _role == 'p1' ? data['myScore'] : data['opScore'];
-        _p2Score = _role == 'p2' ? data['myScore'] : data['opScore'];
-      }
+      _readFinalScores(data);
       _finish(refunded ? 'refund' : winner as String, payout);
     }));
 
@@ -195,7 +191,10 @@ class DuelProvider with ChangeNotifier {
           return;
         }
         final opponent = _role == 'p1' ? 'p2' : 'p1';
-        final winner = payout == _currentWager ? 'refund' : (payout == 0 ? opponent : _role);
+        _readFinalScores(data);
+        final winner = payout == wager
+            ? (_hasFinalScores ? 'draw' : 'refund')
+            : (payout == 0 ? opponent : _role);
         _finish(winner, payout);
         return;
       }
@@ -227,6 +226,15 @@ class DuelProvider with ChangeNotifier {
 
   bool _isCurrentUpdate(Map<String, dynamic> data) =>
       _state == DuelState.playing && (data['matchId'] == null || data['matchId'] == _matchId);
+
+  void _readFinalScores(Map<String, dynamic> data) {
+    final mine = data['myScore'];
+    final opponent = data['opScore'];
+    if (mine is! int || opponent is! int || mine < 0 || opponent < 0) return;
+    _p1Score = _role == 'p1' ? mine : opponent;
+    _p2Score = _role == 'p2' ? mine : opponent;
+    _hasFinalScores = true;
+  }
 
   void _awaitReceipt() {
     _state = DuelState.error;

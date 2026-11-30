@@ -131,7 +131,9 @@ it('uses the score if a disconnect is observed after the deadline', async () => 
   await a.events.submit_answer({matchId:match.matchId,questionId:match.questions[0].id,answer:'A'});
   jest.setSystemTime(Date.now() + 61000);
   await a.events.disconnect();
-  expect(wallet.settlePayouts).toHaveBeenCalledWith(match.matchId, 'win', 1);
+  expect(wallet.settlePayouts).toHaveBeenCalledWith(match.matchId, 'win', 1, {
+    1: { myScore: 1, opScore: 0 }, 2: { myScore: 0, opScore: 1 }
+  });
 });
 
 it('refunds the original holds even when match activation committed before its acknowledgement failed', async () => {
@@ -171,13 +173,18 @@ it('delivers confirmed payouts after a settlement acknowledgement is lost', asyn
 it('returns only the reconnecting account’s own persisted receipt, including a pending settlement', async () => {
   const matchId = '52732beb-42a8-4c9d-a2b2-3a184ac29173';
   const reconnected = socket('replacement',1);
-  wallet.receipt.mockResolvedValueOnce({wager:25,payout:null}).mockResolvedValueOnce({wager:25,payout:50});
+  wallet.receipt.mockResolvedValueOnce({wager:25,payout:null})
+    .mockResolvedValueOnce({wager:25,payout:50,finalScores:{myScore:4,opScore:0}})
+    .mockResolvedValueOnce({wager:25,payout:25});
   await reconnected.events.duel_result_request({matchId, token:'2'});
   expect(wallet.receipt).not.toHaveBeenCalled();
   await reconnected.events.duel_result_request({matchId});
   expect(reconnected.emit).toHaveBeenLastCalledWith('duel_result',{matchId,status:'pending',wager:25,potWon:null});
   await reconnected.events.duel_result_request({matchId});
-  expect(reconnected.emit).toHaveBeenLastCalledWith('duel_result',{matchId,status:'closed',wager:25,potWon:50});
+  expect(reconnected.emit).toHaveBeenLastCalledWith('duel_result',
+    {matchId,status:'closed',wager:25,potWon:50,myScore:4,opScore:0});
+  await reconnected.events.duel_result_request({matchId});
+  expect(reconnected.emit).toHaveBeenLastCalledWith('duel_result',{matchId,status:'closed',wager:25,potWon:25});
   expect(wallet.receipt).toHaveBeenLastCalledWith(matchId,1,{id:1});
   expect(wallet.reserve).not.toHaveBeenCalled();
 });
@@ -193,6 +200,24 @@ it('waits for the recovery refund if an expired match has not yet closed', async
   await jest.advanceTimersByTimeAsync(5000);
   for (const player of [a,b]) expect(player.emit).toHaveBeenCalledWith('game_over',
     expect.objectContaining({refunded:true,potWon:5}));
+});
+
+it('does not present an expired refund as a scored draw', async () => {
+  wallet.settlePayouts.mockResolvedValue([]);
+  wallet.receipt.mockResolvedValue({ wager: 5, payout: 5 });
+  const a = socket('a', 1), b = socket('b', 2);
+  await a.events.join_queue({ wager: 5 });
+  await b.events.join_queue({ wager: 5 });
+  const match = io.emit.mock.calls.find(([event]) => event === 'match_found')[1];
+
+  await jest.advanceTimersByTimeAsync(60000);
+
+  for (const player of [a, b]) {
+    expect(player.emit).toHaveBeenCalledWith('game_over', {
+      matchId: match.matchId, winner: 'draw', isDraw: true, refunded: true, wager: 5, potWon: 5
+    });
+  }
+  expect(io.emit.mock.calls.some(([event]) => event === 'game_over')).toBe(false);
 });
 
 it('runs one recovery query at a time while the database is slow', async () => {
