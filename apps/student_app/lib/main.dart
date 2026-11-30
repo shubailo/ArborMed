@@ -182,13 +182,12 @@ class MyApp extends StatelessWidget {
         ),
         ChangeNotifierProvider(create: (context) => RankProvider(context.read<AuthProvider>())),
         ChangeNotifierProxyProvider<AuthProvider, DuelProvider>(
-          create: (context) => DuelProvider(
-              Provider.of<AuthProvider>(context, listen: false).apiService),
-          update: (context, auth, previous) {
-            final provider = previous ?? DuelProvider(auth.apiService);
-            provider.setAccount(auth.user?.id);
-            return provider;
+          create: (context) {
+            final auth = context.read<AuthProvider>();
+            return DuelProvider(auth.apiService, refreshWallet: auth.refreshUser);
           },
+          update: (context, auth, provider) =>
+              provider!..setAccount(auth.user?.id),
         ),
       ],
       child: Consumer2<LocaleProvider, ThemeService>(

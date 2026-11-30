@@ -130,6 +130,7 @@ class DuelSocketService {
       _errorController.add('Sign in to join a duel.');
       return;
     }
+    _pendingResult = null;
     if (!isConnected) {
       _pendingWager = wager;
       if (_token == token) {

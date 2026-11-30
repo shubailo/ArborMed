@@ -58,10 +58,10 @@ class _Transport extends Fake implements DuelSocketService {
 void main() {
   late DuelProvider duel;
   late _Transport transport;
-  Future<void> start(WidgetTester tester) async {
+  Future<void> start(WidgetTester tester, {Future<void> Function()? refreshWallet}) async {
     final api = ApiService()..setToken('test', userId: 1);
     transport = _Transport();
-    duel = DuelProvider(api, openSocket: (url, token) => transport)
+    duel = DuelProvider(api, openSocket: (url, token) => transport, refreshWallet: refreshWallet)
       ..setAccount(1)
       ..joinQueue(10);
     addTearDown(duel.dispose);
@@ -102,7 +102,12 @@ void main() {
   });
 
   testWidgets('reconnect waits for the recorded wager payout', (tester) async {
-    await start(tester);
+    final wallet = Completer<void>();
+    var refreshes = 0;
+    await start(tester, refreshWallet: () {
+      refreshes++;
+      return wallet.future;
+    });
     transport.connection.add(false);
     transport.connection.add(true);
     await tester.pump();
@@ -111,6 +116,10 @@ void main() {
     transport.receipt.add({'matchId':'m','status':'pending'});
     await tester.pump();
     expect(duel.state, DuelState.error);
+    duel.joinQueue(50);
+    expect(duel.matchId, 'm');
+    expect(duel.currentWager, 10);
+    expect(refreshes, 0);
     await tester.pump(const Duration(seconds:5));
     expect(transport.requests, ['m','m']);
     transport.receipt.add({'matchId':'m','status':'closed','wager':10,'potWon':10});
@@ -119,6 +128,24 @@ void main() {
     expect(duel.winner, 'refund');
     expect(duel.potWon, 10);
     expect(duel.hasFinalScores, isFalse);
+    expect(refreshes, 1);
+    transport.receipt.add({'matchId': 'm', 'status': 'closed', 'wager': 10, 'potWon': 10});
+    transport.over.add({'matchId': 'm', 'winner': 'draw', 'potWon': 10});
+    await tester.pump(const Duration(seconds: 10));
+    expect(refreshes, 1);
+    expect(transport.requests, ['m', 'm']);
+    wallet.complete();
+    await tester.pump();
+    expect(await duel.resultBalanceRefresh, isTrue);
+  });
+
+  testWidgets('a failed wallet read preserves the finished duel', (tester) async {
+    await start(tester, refreshWallet: () async => throw StateError('offline'));
+    transport.over.add({'matchId': 'm', 'winner': 'p2', 'potWon': 20});
+    await tester.pump();
+    expect(duel.state, DuelState.finished);
+    expect(duel.potWon, 20);
+    expect(await duel.resultBalanceRefresh, isFalse);
   });
 
   testWidgets('game over carries final scores and old results cannot revive an exited match', (tester) async {

@@ -8,6 +8,8 @@ enum DuelState { idle, searching, playing, finished, error }
 class DuelProvider with ChangeNotifier {
   final ApiService _apiService;
   final DuelSocketService Function(String, String?) _openSocket;
+  final Future<void> Function()? _refreshWallet;
+  Future<bool>? _resultBalanceRefresh;
   Timer? _resultRetry;
   Timer? _leaveTimeout;
   bool _hasFinalScores = false;
@@ -34,8 +36,12 @@ class DuelProvider with ChangeNotifier {
   String? _opponentName;
   int _potWon = 0;
 
-  DuelProvider(this._apiService, {DuelSocketService Function(String, String?)? openSocket})
-      : _openSocket = openSocket ?? DuelSocketService.new;
+  DuelProvider(
+    this._apiService, {
+    DuelSocketService Function(String, String?)? openSocket,
+    Future<void> Function()? refreshWallet,
+  })  : _openSocket = openSocket ?? DuelSocketService.new,
+        _refreshWallet = refreshWallet;
 
   // Getters
   DuelState get state => _state;
@@ -54,6 +60,7 @@ class DuelProvider with ChangeNotifier {
   String? get opponentName => _opponentName;
   int get potWon => _potWon;
   bool get hasFinalScores => _hasFinalScores;
+  Future<bool>? get resultBalanceRefresh => _resultBalanceRefresh;
   List<Map<String, dynamic>> get questions => _rawQuestions;
 
   bool get isConnected => _socketService?.isConnected ?? false;
@@ -235,7 +242,18 @@ class DuelProvider with ChangeNotifier {
     _potWon = payout;
     _isGameOver = true;
     _state = DuelState.finished;
+    final refresh = _refreshWallet;
+    if (refresh != null) _resultBalanceRefresh = _refreshResultBalance(refresh);
     notifyListeners();
+  }
+
+  Future<bool> _refreshResultBalance(Future<void> Function() refresh) async {
+    try {
+      await refresh();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void checkResult() {
@@ -248,7 +266,12 @@ class DuelProvider with ChangeNotifier {
 
   void joinQueue(int wager) {
     if (_socketService == null) initialize();
-    if (_state == DuelState.searching || _state == DuelState.playing || _socketService == null) return;
+    if (_state == DuelState.searching ||
+        _state == DuelState.playing ||
+        (_state == DuelState.error && _matchId != null) ||
+        _socketService == null) {
+      return;
+    }
     _clearMatch();
     _state = DuelState.searching;
     _currentWager = wager;
@@ -298,6 +321,7 @@ class DuelProvider with ChangeNotifier {
 
   void _clearMatch() {
     _resultRetry?.cancel();
+    _resultBalanceRefresh = null;
     _hasFinalScores = false;
     _resolveLeave(true);
     _state = DuelState.idle;

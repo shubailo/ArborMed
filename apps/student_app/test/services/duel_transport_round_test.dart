@@ -167,6 +167,14 @@ void main() {
     expect(wire.sent.single.key, 'duel_result_request');
   });
 
+  test('a new wager clears the previous queued result lookup', () async {
+    service.requestResult('old-match', 'fixture');
+    service.joinQueue(5, 'fixture');
+    wire.ready();
+    await Future<void>.delayed(Duration.zero);
+    expect(wire.sent.single.key, 'join_queue');
+  });
+
   test('clearing the credential drops pending recovery and prevents sending answers', () async {
     service.requestResult('match', 'fixture');
     service.setToken(null);

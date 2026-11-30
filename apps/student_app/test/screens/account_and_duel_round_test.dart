@@ -6,6 +6,7 @@ import 'package:arbor_med/generated/l10n/app_localizations.dart';
 import 'package:arbor_med/screens/auth/verification_screen.dart';
 import 'package:arbor_med/screens/game/duel_game_screen.dart';
 import 'package:arbor_med/screens/game/duel_lobby_screen.dart';
+import 'package:arbor_med/services/audio_provider.dart';
 import 'package:arbor_med/services/auth_provider.dart';
 import 'package:arbor_med/services/duel_provider.dart';
 import 'package:arbor_med/services/theme_service.dart';
@@ -15,9 +16,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _Audio extends ChangeNotifier implements AudioProvider {
+  @override
+  Future<void> ensureMusicPlaying() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _Auth extends ChangeNotifier implements AuthProvider {
   @override
   User? user = User.fromJson({'id': 1, 'coins': 30});
+  @override
+  int sessionRevision = 0;
   var refreshes = 0, sends = 0, signOuts = 0;
   Future<void> Function() refresh = () async {};
   Future<void> Function() resend = () async {};
@@ -83,6 +93,8 @@ class _Duel extends ChangeNotifier implements DuelProvider {
     if (currentQuestionIndex + 1 < questions.length) currentQuestionIndex++;
     notifyListeners();
   }
+  @override
+  Future<bool>? resultBalanceRefresh;
   int resultChecks = 0;
   @override
   void checkResult() => resultChecks++;
@@ -128,6 +140,7 @@ void main() {
         providers: [
           ChangeNotifierProvider<AuthProvider>.value(value: auth),
           ChangeNotifierProvider<DuelProvider>.value(value: duel),
+          ChangeNotifierProvider<AudioProvider>(create: (_) => _Audio()),
           ChangeNotifierProvider(create: (_) => ThemeService())
         ],
         child: MaterialApp(
@@ -318,6 +331,38 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Home fixture'), findsOneWidget);
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('leaving a finished duel reuses the pending wallet read', (t) async {
+    final refresh = Completer<bool>();
+    duel.state = DuelState.finished;
+    duel.resultBalanceRefresh = refresh.future;
+    await open(t, const DuelGameScreen());
+    await t.ensureVisible(find.text('LEAVE ARENA'));
+    await t.tap(find.text('LEAVE ARENA'));
+    await t.pumpAndSettle();
+    expect(find.text('Home fixture'), findsOneWidget);
+    expect(auth.refreshes, 0);
+    refresh.complete(true);
+    await t.pump();
+    expect(auth.refreshes, 0);
+  });
+
+  testWidgets('leaving retries a failed wallet read only for the same session', (t) async {
+    for (final switchSession in [false, true]) {
+      final refresh = Completer<bool>();
+      duel.state = DuelState.finished;
+      duel.resultBalanceRefresh = refresh.future;
+      final initialRefreshes = auth.refreshes;
+      await open(t, const DuelGameScreen());
+      await t.ensureVisible(find.text('LEAVE ARENA'));
+      await t.tap(find.text('LEAVE ARENA'));
+      await t.pumpAndSettle();
+      if (switchSession) auth.sessionRevision++;
+      refresh.complete(false);
+      await t.pump();
+      expect(auth.refreshes, initialRefreshes + (switchSession ? 0 : 1));
+    }
   });
 
   testWidgets('a wager belongs to the account that requested the balance check',

@@ -247,13 +247,15 @@ class _DuelGameScreenState extends State<DuelGameScreen> {
     final auth = context.read<AuthProvider>();
     final messenger = ScaffoldMessenger.of(context);
     final message = AppLocalizations.of(context)?.duelRefreshFailed ?? 'Could not refresh your balance.';
-    final account = auth.user?.id;
+    final session = auth.sessionRevision;
+    final resultRefresh = provider.resultBalanceRefresh;
     provider.reset();
     Navigator.of(context).pop();
     try {
-      await auth.refreshUser();
+      if (resultRefresh != null && await resultRefresh) return;
+      if (auth.sessionRevision == session) await auth.refreshUser();
     } catch (_) {
-      if (messenger.mounted && auth.user?.id == account) {
+      if (messenger.mounted && auth.sessionRevision == session) {
         messenger.showSnackBar(SnackBar(content: Text(message)));
       }
     }
