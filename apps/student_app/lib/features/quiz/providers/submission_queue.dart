@@ -18,10 +18,11 @@ class SubmissionQueue {
   final _receipts =
       StreamController<Map<String, dynamic>>.broadcast(sync: true);
   Stream<Map<String, dynamic>> get receipts => _receipts.stream;
-  Future<void> _work = Future.value();
+  final _work = <(int, int), Future<void>>{};
   Timer? _retry;
   int? _account;
   int _generation = 0;
+  int _insertions = 0;
   bool _closed = false;
 
   SubmissionQueue(this.db, this.api);
@@ -51,16 +52,31 @@ class SubmissionQueue {
       'INSERT INTO pending_submissions (submission_id,user_id,topic_slug,payload,created_at) VALUES (?,?,?,?,?)',
       [id, userId, topic, encoded, DateTime.now().millisecondsSinceEpoch],
     );
+    _insertions++;
     return id;
   }
 
   Future<void> flush() {
-    _work = _work.then((_) => _drain()).catchError((Object error) {
-      if (error is SubmissionStorageUnavailable) return;
+    final userId = api.userId;
+    if (_closed || userId == null) return Future.value();
+    final key = (userId, _generation);
+    return _work.putIfAbsent(key, () => _run(key.$1, key.$2).whenComplete(() {
+      _work.remove(key);
+    }));
+  }
+
+  Future<void> _run(int userId, int generation) async {
+    try {
+      int startedAt;
+      do {
+        startedAt = _insertions;
+        await _drain(userId, generation);
+      } while (_active(userId, generation) && startedAt != _insertions);
+    } catch (error) {
+      if (!_active(userId, generation) || error is SubmissionStorageUnavailable) return;
       debugPrint('Quiz sync paused: ${error.runtimeType}');
       _retryLater();
-    });
-    return _work;
+    }
   }
 
   void _retryLater() {
@@ -100,13 +116,27 @@ class SubmissionQueue {
     if (row == null || !_active(userId, generation)) return null;
     final failure = row.readNullable<String>('failure');
     if (failure != null) return {'submissionId': id, 'error': failure};
-    return jsonDecode(row.read<String>('payload')) as Map<String, dynamic>;
+    return _validatedReceipt(jsonDecode(row.read<String>('payload')), id);
   }
 
-  Future<void> _drain() async {
-    final userId = api.userId;
-    if (_closed || userId == null) return;
-    final generation = _generation;
+  Map<String, dynamic> _validatedReceipt(Object? result, String id) {
+    if (result is! Map<String, dynamic> ||
+        result['submissionId'] != id ||
+        result.containsKey('error') ||
+        result['isCorrect'] is! bool ||
+        const ['topicSlug', 'explanation', 'explanation_en', 'explanation_hu'].any(
+          (key) => result[key] != null && result[key] is! String,
+        ) ||
+        const ['currentBloom', 'streak', 'mastery', 'level_correct_count', 'newLevel', 'coinsEarned'].any(
+          (key) => result[key] != null && result[key] is! int,
+        ) ||
+        (result['streakProgress'] != null && result['streakProgress'] is! num)) {
+      throw const FormatException('Invalid quiz receipt');
+    }
+    return result;
+  }
+
+  Future<void> _drain(int userId, int generation) async {
     await db.ensureSubmissionStorage();
     while (_active(userId, generation)) {
       final row = await db.customSelect(
@@ -131,16 +161,7 @@ class SubmissionQueue {
       }
       late final Map<String, dynamic> receipt;
       try {
-        final result = await api.post('/quiz/answer', payload);
-        if (result is! Map<String, dynamic> ||
-            result['submissionId'] != id ||
-            result['isCorrect'] is! bool ||
-            (result['topicSlug'] != null && result['topicSlug'] is! String) ||
-            const ['currentBloom', 'streak', 'mastery', 'level_correct_count'].any(
-                (key) => result[key] != null && result[key] is! int)) {
-          throw const FormatException('Invalid quiz receipt');
-        }
-        receipt = result;
+        receipt = _validatedReceipt(await api.post('/quiz/answer', payload), id);
       } on ApiException catch (e) {
         // A permanently rejected question must not block later answers.
         if (![400, 404, 409, 422].contains(e.statusCode)) rethrow;
@@ -181,7 +202,7 @@ class SubmissionQueue {
             level_correct_count=COALESCE(?,topic_progress.level_correct_count),
             total_answered=topic_progress.total_answered+1,
             correct_answered=topic_progress.correct_answered+excluded.correct_answered,
-            last_studied_at=excluded.last_studied_at
+            last_studied_at=MAX(COALESCE(topic_progress.last_studied_at, excluded.last_studied_at), excluded.last_studied_at)
         ''', [
           userId,
           topic,
@@ -205,7 +226,7 @@ class SubmissionQueue {
   Future<void> dispose() async {
     _closed = true;
     _retry?.cancel();
-    await _work;
+    await Future.wait(_work.values.toList());
     await _receipts.close();
   }
 }

@@ -149,10 +149,61 @@ void main() {
     expect(requests, 2);
   });
 
+  test('concurrent flush calls make one attempt during a network outage', () async {
+    final id = await queue.enqueue(1, 'ekg', {'questionId': 10});
+    final started = Completer<void>();
+    final response = Completer<Map<String, dynamic>>();
+    addTearDown(() {
+      if (!response.isCompleted) response.complete({});
+    });
+    when(api.post(any, any)).thenAnswer((_) {
+      if (!started.isCompleted) started.complete();
+      return response.future;
+    });
+    final draining = Future.wait(List.generate(12, (_) => queue.flush()));
+    await started.future;
+    response.completeError(const NetworkException());
+    await draining;
+    verify(api.post(any, any)).called(1);
+    expect(await db.customSelect('SELECT * FROM pending_submissions').get(), hasLength(1));
+    when(api.post(any, any)).thenAnswer((_) async => {'submissionId': id, 'isCorrect': true});
+    await queue.flush();
+    expect(events.single['submissionId'], id);
+  });
+
+  test('switching accounts drains the new queue while an older POST is still pending', () async {
+    final oldId = await queue.enqueue(1, 'ekg', {'questionId': 10});
+    await db.customStatement('''
+      INSERT INTO pending_submissions (submission_id,user_id,topic_slug,payload,created_at)
+      VALUES ('other',2,'renal','{"questionId":11}',1000)
+    ''');
+    final started = Completer<void>();
+    final oldReply = Completer<Map<String, dynamic>>();
+    addTearDown(() {
+      if (!oldReply.isCompleted) oldReply.complete({});
+    });
+    when(api.post(any, any)).thenAnswer((call) {
+      if (call.positionalArguments[1]['submissionId'] == oldId) {
+        started.complete();
+        return oldReply.future;
+      }
+      return Future.value({'submissionId': 'other', 'isCorrect': true});
+    });
+    final previous = queue.flush();
+    await started.future;
+    account = 2;
+    queue.watchAccount(2);
+    await queue.flush().timeout(const Duration(seconds: 3));
+    expect(events.single['submissionId'], 'other');
+    oldReply.complete({'submissionId': oldId, 'isCorrect': true});
+    await previous;
+    expect((await db.customSelect('SELECT submission_id FROM pending_submissions').getSingle()).data['submission_id'], oldId);
+  });
+
   test('malformed receipt metrics retain the original answer until a valid retry', () async {
     final id = await queue.enqueue(1, 'ekg', {'questionId': 10});
     when(api.post(any, any)).thenAnswer((_) async =>
-        {'submissionId': id, 'isCorrect': true, 'currentBloom': 'high'});
+        {'submissionId': id, 'isCorrect': true, 'streakProgress': 'high'});
     await queue.flush();
     expect(events, isEmpty);
     expect(await db.customSelect('SELECT * FROM topic_progress').get(), isEmpty);
@@ -178,5 +229,19 @@ void main() {
             .data['submission_id'],
         id);
     expect(events, isEmpty);
+  });
+
+  test('syncing an older answer preserves the most recent study date', () async {
+    final recent = await queue.enqueue(1, 'ekg', {'questionId': 10});
+    final older = await queue.enqueue(1, 'ekg', {'questionId': 11});
+    await db.customStatement('UPDATE pending_submissions SET created_at = ? WHERE submission_id = ?', [3000, recent]);
+    await db.customStatement('UPDATE pending_submissions SET created_at = ? WHERE submission_id = ?', [1000, older]);
+    when(api.post(any, any)).thenAnswer((call) async => {
+      'submissionId': call.positionalArguments[1]['submissionId'],
+      'isCorrect': true,
+    });
+    await queue.flush();
+    final row = await db.customSelect('SELECT last_studied_at FROM topic_progress').getSingle();
+    expect(row.read<int>('last_studied_at'), 3);
   });
 }

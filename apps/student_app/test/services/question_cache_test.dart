@@ -105,8 +105,8 @@ void main() {
     final session = cache.open('renal', shown: 1);
     final pending = session.next(prefetchNext: false);
     session.invalidate();
-    stale.complete({'id': 2});
-    expect((await pending)?['id'], 3);
+    expect((await pending.timeout(const Duration(seconds: 2)))?['id'], 3);
+    stale.completeError(StateError('Old request eventually failed'));
     expect(calls, 2);
   });
 

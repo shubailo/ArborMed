@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:arbor_med/core/api_exceptions.dart';
 import 'package:arbor_med/core/models/user.dart';
 import 'package:arbor_med/database/database.dart';
 import 'package:arbor_med/features/quiz/providers/question_cache_service.dart';
@@ -216,6 +217,25 @@ void main() {
     });
     verify(api.post('/quiz/answer', any)).called(1);
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('an offline answer shows pending sync until the server receipt arrives', (t) async {
+    when(api.post('/quiz/answer', any)).thenThrow(const NetworkException());
+    await t.pumpWidget(app(quiz()));
+    final controller = t.element(find.text('Visible quiz question')).read<QuizController>();
+    controller.selectAnswer('opt_second');
+    await t.runAsync(controller.submitAnswer);
+    await t.pump();
+    expect(find.text('Answer saved on this device. Waiting to sync.'), findsOneWidget);
+    expect(find.text('CONTINUE'), findsOneWidget);
+    when(api.post('/quiz/answer', any)).thenAnswer((call) async => {
+      'submissionId': call.positionalArguments[1]['submissionId'],
+      'isCorrect': true,
+    });
+    await t.runAsync(queue.flush);
+    await t.pump();
+    expect(find.text('Answer saved on this device. Waiting to sync.'), findsNothing);
+    expect(find.text('CONTINUE'), findsOneWidget);
   });
 
   testWidgets('the coin effect removes its completed overlay', (t) async {

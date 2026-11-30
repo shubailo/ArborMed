@@ -31,9 +31,11 @@ import 'quiz_controller_test.mocks.dart';
 
 class _UnavailableStorageQueue extends SubmissionQueue {
   _UnavailableStorageQueue(super.db, super.api);
+  int attempts = 0;
 
   @override
   Future<String> enqueue(int userId, String topic, Map<String, dynamic> answer) async {
+    attempts++;
     throw SubmissionStorageUnavailable();
   }
 }
@@ -128,6 +130,34 @@ void main() {
       expect(controller.state.userAnswer,'A');
       expect(controller.state.isAnswerChecked,isFalse);
       verifyNever(mockApiService.post('/quiz/answer',any));
+    });
+
+    testWidgets('an auto-submitted answer can retry saving without selecting it again', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      addTearDown(queue.dispose);
+      final unavailable = _UnavailableStorageQueue(database, mockApiService);
+      queue = unavailable;
+      controller = buildController(initialData: {
+        'id': 7, 'question_type': 'single_choice', 'options': ['A','B'], 'correct_answer': 'A',
+      });
+      controller.selectAnswer('A');
+      await controller.submitAnswer();
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ThemeService>(create: (_) => ThemeService()),
+          ChangeNotifierProvider<QuizController>.value(value: controller),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: QuizBody(systemName: 'Renal')),
+        ),
+      ));
+      await tester.tap(find.text('Retry saving answer'));
+      await tester.pump();
+      expect(unavailable.attempts, 2);
+      expect(controller.state.userAnswer, 'A');
+      expect(controller.state.isAwaitingReceipt, false);
     });
 
     test('a mismatched review result leaves the requested question available for retry', () async {

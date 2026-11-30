@@ -213,12 +213,13 @@ class QuizBody extends StatelessWidget {
         final hasAnswer = renderer.canSubmit(q, state.userAnswer);
 
         // Determine if we should show the submit button for this question type
-        final showSubmitButton = const {
+        final usesManualSubmit = const {
           'multiple_choice',
           'relation_analysis',
           'matching',
           'case_study'
         }.contains(qType);
+        final canRetrySave = !usesManualSubmit && state.error != null && hasAnswer;
 
         return Stack(
           children: [
@@ -270,7 +271,7 @@ class QuizBody extends StatelessWidget {
 
                           // Delegate Answer Input Rendering
                           IgnorePointer(
-                            ignoring: state.isSubmitting || state.submissionRejected,
+                            ignoring: !state.canEditAnswer,
                             child: renderer.buildAnswerInput(
                               context,
                               q,
@@ -292,13 +293,17 @@ class QuizBody extends StatelessWidget {
 
                           const SizedBox(height: 32),
                           // Submit Button
-                          if (showSubmitButton)
+                          if (usesManualSubmit || canRetrySave)
                             LiquidButton(
-                              label: isHu ? "Válasz beküldése" : "Submit Answer",
-                              onPressed: hasAnswer &&
-                                      !state.isAnswerChecked &&
-                                      !state.isSubmitting
-                                  ? controller.submitAnswer
+                              label: canRetrySave
+                                  ? (isHu ? 'Mentés újrapróbálása' : 'Retry saving answer')
+                                  : (isHu ? 'Válasz beküldése' : 'Submit Answer'),
+                              onPressed: hasAnswer && state.canEditAnswer
+                                  ? () {
+                                      if (identical(q, controller.state.currentQuestion)) {
+                                        controller.submitAnswer();
+                                      }
+                                    }
                                   : null,
                               variant: hasAnswer
                                   ? LiquidButtonVariant.primary

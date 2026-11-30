@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../../core/api_endpoints.dart';
 import '../../../core/api_exceptions.dart';
 import '../../../services/api_service.dart';
@@ -53,6 +55,7 @@ class QuestionSession {
   Future<Map<String, dynamic>?>? _pending;
   Future<Map<String, dynamic>?>? _unclaimed;
   Future<Map<String, dynamic>?>? _foreground;
+  Completer<void>? _invalidated;
   bool _closed = false;
 
   QuestionSession._(this._api, this._topic, this._account, int? shown)
@@ -104,14 +107,21 @@ class QuestionSession {
       _checkActive();
       final request = _pending ??= _request();
       _unclaimed = null;
+      final invalidated = _invalidated = Completer<void>();
       Map<String, dynamic>? question;
       try {
-        question = await request;
+        question = await Future.any([
+          request,
+          invalidated.future.then<Map<String, dynamic>?>((_) => null),
+        ]);
       } catch (_) {
         _checkActive();
         if (!identical(_pending, request)) continue;
         _pending = null;
         rethrow;
+      } finally {
+        if (identical(_invalidated, invalidated)) _invalidated = null;
+        if (!invalidated.isCompleted) invalidated.complete();
       }
       _checkActive();
       if (!identical(_pending, request)) continue;
@@ -128,6 +138,8 @@ class QuestionSession {
   void invalidate() {
     _pending = null;
     _unclaimed = null;
+    _invalidated?.complete();
+    _invalidated = null;
   }
 
   void close() {

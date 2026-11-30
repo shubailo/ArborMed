@@ -11,6 +11,7 @@ class QuizState {
   final Map<String, dynamic>? currentQuestion;
   final bool isLoading;
   final bool isSubmitting;
+  final bool isAwaitingReceipt;
   final dynamic userAnswer;
   final bool isAnswerChecked;
   final bool submissionRejected;
@@ -25,12 +26,17 @@ class QuizState {
   final int questionIndex;
   final bool isReviewComplete;
 
+  bool get canEditAnswer =>
+      currentQuestion != null && !isLoading && !isSubmitting &&
+      !isAnswerChecked && !submissionRejected;
+
   static const _undefined = Object();
 
   const QuizState({
     this.currentQuestion,
     this.isLoading = true,
     this.isSubmitting = false,
+    this.isAwaitingReceipt = false,
     this.userAnswer,
     this.isAnswerChecked = false,
     this.submissionRejected = false,
@@ -50,6 +56,7 @@ class QuizState {
     Object? currentQuestion = _undefined,
     bool? isLoading,
     bool? isSubmitting,
+    bool? isAwaitingReceipt,
     Object? userAnswer = _undefined,
     bool? isAnswerChecked,
     bool? submissionRejected,
@@ -68,6 +75,7 @@ class QuizState {
       currentQuestion: currentQuestion == _undefined ? this.currentQuestion : currentQuestion as Map<String, dynamic>?,
       isLoading: isLoading ?? this.isLoading,
       isSubmitting: isSubmitting ?? this.isSubmitting,
+      isAwaitingReceipt: isAwaitingReceipt ?? this.isAwaitingReceipt,
       userAnswer: userAnswer == _undefined ? this.userAnswer : userAnswer,
       isAnswerChecked: isAnswerChecked ?? this.isAnswerChecked,
       submissionRejected: submissionRejected ?? this.submissionRejected,

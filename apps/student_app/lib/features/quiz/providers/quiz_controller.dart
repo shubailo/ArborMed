@@ -155,6 +155,7 @@ class QuizController extends ChangeNotifier {
       isAnswerChecked: false, // RESET CHECK
       isCorrect: false,
       isSubmitting: false,
+      isAwaitingReceipt: false,
       error: null,
       newLevel: null, // Clear level up state
       questionIndex: nextIndex,
@@ -248,14 +249,13 @@ class QuizController extends ChangeNotifier {
   }
 
   void selectAnswer(dynamic answer) {
-    if (_state.isAnswerChecked || _state.isSubmitting || _state.submissionRejected) return;
+    if (!_state.canEditAnswer) return;
     _state = _state.copyWith(userAnswer: answer);
     notifyListeners();
   }
 
   Future<void> submitAnswer() async {
-    if (_disposed || _apiService.userId != _userId || _state.submissionRejected ||
-        _state.isAnswerChecked || _state.isSubmitting || _state.currentQuestion == null) {
+    if (_disposed || _apiService.userId != _userId || !_state.canEditAnswer) {
       return;
     }
     final question = _state.currentQuestion!;
@@ -298,7 +298,7 @@ class QuizController extends ChangeNotifier {
       _unobservedReceipts.add(id);
       final correct = renderer.validateAnswer(answer, question['correct_answer'], question);
       _state = _state.copyWith(
-        isAnswerChecked: true, isCorrect: correct,
+        isAnswerChecked: true, isAwaitingReceipt: true, isCorrect: correct,
         correctAnswer: question['correct_answer'], explanation: _getExplanation(question),
         levelProgress: correct ? (_state.levelProgress + 0.05).clamp(0.0, 1.0) : _state.levelProgress,
       );
@@ -346,6 +346,7 @@ class QuizController extends ChangeNotifier {
       _state = _state.copyWith(
         submissionRejected: true,
         isSubmitting: false,
+        isAwaitingReceipt: false,
         isAnswerChecked: false,
         isCorrect: false,
         correctAnswer: null,
@@ -358,6 +359,7 @@ class QuizController extends ChangeNotifier {
     _progressRevision++;
     _state = _state.copyWith(
       isSubmitting: false,
+      isAwaitingReceipt: false,
       isCorrect: receipt['isCorrect'] as bool,
       correctAnswer: receipt['correctAnswer'],
       explanation: _getExplanation(receipt),
