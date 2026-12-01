@@ -170,24 +170,31 @@ class ApiService {
           (_refreshToken ?? '').isEmpty) {
         return response;
       }
-      if (token == _token) {
-        final refresh = _refreshInFlight ??= _refresh(session);
-        try {
-          if (!await refresh) {
-            checkSession();
-            return response;
-          }
-        } finally {
-          if (identical(_refreshInFlight, refresh)) _refreshInFlight = null;
-        }
-      }
+      final renewed = await renewAccessToken(token);
       checkSession();
-      final retried = await send(_token).timeout(_timeout);
+      if (renewed == null) return response;
+      final retried = await send(renewed).timeout(_timeout);
       checkSession();
       return retried;
     } catch (_) {
       checkSession();
       rethrow;
+    }
+  }
+
+  /// Renews a rejected credential using the current session's shared refresh.
+  Future<String?> renewAccessToken(String rejectedToken) async {
+    final session = _session;
+    final token = _token;
+    if (token == null || token.isEmpty) return null;
+    if (token != rejectedToken) return token;
+    if ((_refreshToken ?? '').isEmpty) return null;
+
+    final refresh = _refreshInFlight ??= _refresh(session);
+    try {
+      return await refresh && _session == session ? _token : null;
+    } finally {
+      if (identical(_refreshInFlight, refresh)) _refreshInFlight = null;
     }
   }
 

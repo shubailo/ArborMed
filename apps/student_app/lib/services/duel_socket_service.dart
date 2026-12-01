@@ -7,7 +7,11 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 class DuelSocketService {
   io.Socket? _socket;
   final String _baseUrl;
+  final Future<String?> Function(String)? _renewAccessToken;
   String? _token;
+  String? _rejectedToken;
+  bool _renewingToken = false;
+  bool _attemptedRenewal = false;
   int? _pendingWager;
   String? _pendingResult;
 
@@ -24,7 +28,9 @@ class DuelSocketService {
   final _errorController = StreamController<String>.broadcast();
 
   DuelSocketService(this._baseUrl, this._token,
-      {io.Socket Function(String, Map<String, dynamic>) openSocket = io.io}) {
+      {io.Socket Function(String, Map<String, dynamic>) openSocket = io.io,
+      Future<String?> Function(String)? renewAccessToken})
+      : _renewAccessToken = renewAccessToken {
     _initSocket(openSocket);
   }
 
@@ -56,6 +62,8 @@ class DuelSocketService {
 
     _socket!.onConnect((_) {
       if (_socket == null || (_token ?? '').isEmpty) return;
+      _rejectedToken = null;
+      _attemptedRenewal = false;
       debugPrint('Duel Socket connected: ${_socket!.id}');
       final wager = _pendingWager;
       _pendingWager = null;
@@ -74,8 +82,21 @@ class DuelSocketService {
       _connectionController.add(false);
     });
 
-    _socket!.onConnectError((_) {
+    _socket!.onConnectError((data) {
       _pendingWager = null;
+      final token = _token;
+      final renew = _renewAccessToken;
+      if (data is Map && data['message'] == 'Authentication error' &&
+          token != null && token.isNotEmpty && renew != null) {
+        if (_renewingToken) return;
+        _rejectedToken = token;
+        if (!_attemptedRenewal) {
+          _attemptedRenewal = true;
+          _renewingToken = true;
+          unawaited(_recoverConnection(token, renew));
+          return;
+        }
+      }
       _errorController.add('Unable to connect to the duel server.');
     });
 
@@ -106,7 +127,37 @@ class DuelSocketService {
       final message = data is Map ? data['message'] : data;
       _errorController.add(message is String ? message : 'Unknown socket error');
     });
-    if ((_token ?? '').isNotEmpty) _socket!.connect();
+    _connect();
+  }
+
+  void _connect() {
+    final token = _token;
+    if (!_renewingToken && token != null && token.isNotEmpty &&
+        token != _rejectedToken) {
+      _socket?.connect();
+    }
+  }
+
+  Future<void> _recoverConnection(
+    String rejectedToken,
+    Future<String?> Function(String) renew,
+  ) async {
+    String? newToken;
+    try {
+      newToken = await renew(rejectedToken);
+    } catch (error) {
+      debugPrint('Duel token renewal failed: ${error.runtimeType}');
+    }
+    _renewingToken = false;
+    final token = _token;
+    if (_socket == null || token == null || token.isEmpty) return;
+    if (token != rejectedToken) {
+      if (!isConnected) _connect();
+    } else if (newToken != null && newToken != rejectedToken) {
+      setToken(newToken);
+    } else {
+      _errorController.add('Unable to renew the duel session. Sign in again.');
+    }
   }
 
   void setToken(String? token) {
@@ -119,7 +170,7 @@ class DuelSocketService {
       _pendingResult = null;
       _socket?.disconnect();
     } else if (!isConnected) {
-      _socket?.connect();
+      _connect();
     }
   }
 
@@ -134,7 +185,7 @@ class DuelSocketService {
     if (!isConnected) {
       _pendingWager = wager;
       if (_token == token) {
-        _socket?.connect();
+        _connect();
       } else {
         setToken(token);
       }
@@ -171,7 +222,7 @@ class DuelSocketService {
       _pendingResult = null;
       socket.emit('duel_result_request', {'matchId': matchId, 'token': token});
     } else if (_token == token) {
-      socket.connect();
+      _connect();
     } else {
       setToken(token);
     }

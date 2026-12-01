@@ -1,7 +1,12 @@
+import 'dart:async';
+
+import 'package:arbor_med/core/api_endpoints.dart';
 import 'package:arbor_med/services/duel_socket_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arbor_med/services/duel_provider.dart';
 import 'package:arbor_med/services/api_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 class _Socket extends Fake implements io.Socket {
@@ -43,6 +48,8 @@ class _Socket extends Fake implements io.Socket {
   @override
   void dispose() => handlers.clear();
 }
+
+const _authenticationError = {'message': 'Authentication error'};
 
 void main() {
   late _Socket wire;
@@ -165,6 +172,130 @@ void main() {
     wire.ready();
     await Future<void>.delayed(Duration.zero);
     expect(wire.sent.single.key, 'duel_result_request');
+  });
+
+  test('an expired handshake renews once and recovers the scored receipt', () async {
+    final api = ApiService()
+      ..setToken('expired', userId: 7, refreshToken: 'refresh');
+    final response = Completer<http.Response>();
+    final refreshStarted = Completer<void>();
+    var refreshes = 0;
+    api.setHttpClient(MockClient((request) async {
+      if (request.url.path == ApiEndpoints.authRefresh) {
+        refreshes++;
+        if (!refreshStarted.isCompleted) refreshStarted.complete();
+        return response.future;
+      }
+      return request.headers['authorization'] == 'Bearer fresh'
+          ? http.Response('{}', 200)
+          : http.Response('{}', 401);
+    }));
+    addTearDown(() {
+      api.onTokenRefreshed = null;
+      api.setToken('');
+      api.setHttpClient(http.Client());
+    });
+
+    service.dispose();
+    service = DuelSocketService('http://localhost', api.token,
+        openSocket: (_, options) => wire, renewAccessToken: api.renewAccessToken);
+    api.onTokenRefreshed = service.setToken;
+    final duel = DuelProvider(api, openSocket: (_, token) => service)..setAccount(7);
+    addTearDown(duel.dispose);
+    wire.ready();
+    duel.joinQueue(10);
+    wire.handlers['match_found']!({
+      'matchId': 'match', 'role': 'p1',
+      'questions': [{'id': 'q', 'options': ['A', 'B']}],
+    });
+    await Future<void>.delayed(Duration.zero);
+    wire.disconnect();
+    await Future<void>.delayed(Duration.zero);
+    duel.checkResult();
+
+    final beforeRenewal = wire.connections;
+    wire.handlers['connect_error']!(_authenticationError);
+    wire.handlers['connect_error']!(_authenticationError);
+    await refreshStarted.future;
+    final profile = api.get('/fixture-profile');
+    duel.checkResult();
+    await Future<void>.delayed(Duration.zero);
+    expect(wire.connections, beforeRenewal);
+    response.complete(http.Response('{"token":"fresh"}', 200));
+    await profile;
+
+    expect(refreshes, 1);
+    expect(wire.connections, beforeRenewal + 1);
+    expect(wire.auth, {'token': 'fresh'});
+    wire.ready();
+    await Future<void>.delayed(Duration.zero);
+    final lookup = wire.sent.where((item) => item.key == 'duel_result_request').single;
+    expect(lookup.value, {'matchId': 'match', 'token': 'fresh'});
+    wire.handlers['duel_result']!({
+      'matchId': 'match', 'status': 'closed', 'wager': 10, 'potWon': 20,
+      'myScore': 2, 'opScore': 1,
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(duel.state, DuelState.finished);
+    expect([duel.p1Score, duel.p2Score], [2, 1]);
+  });
+
+  test('a revoked refresh token cannot create a reconnect loop', () async {
+    final api = ApiService()
+      ..setToken('expired', userId: 7, refreshToken: 'revoked');
+    var refreshes = 0;
+    api.setHttpClient(MockClient((request) async {
+      refreshes++;
+      return http.Response('{}', 401);
+    }));
+    addTearDown(() {
+      api.setToken('');
+      api.setHttpClient(http.Client());
+    });
+    service.dispose();
+    service = DuelSocketService('http://localhost', api.token,
+        openSocket: (_, options) => wire, renewAccessToken: api.renewAccessToken);
+    final failure = service.errorStream.first;
+    final connections = wire.connections;
+    wire.handlers['connect_error']!(_authenticationError);
+    expect(await failure, contains('Sign in again'));
+    wire.handlers['connect_error']!(_authenticationError);
+    service.requestResult('match', api.token);
+    expect(refreshes, 1);
+    expect(wire.connections, connections);
+    expect(wire.sent, isEmpty);
+  });
+
+  test('a replacement session cannot reuse the previous socket renewal', () async {
+    final api = ApiService()
+      ..setToken('expired', userId: 7, refreshToken: 'refresh');
+    final response = Completer<http.Response>();
+    final started = Completer<void>();
+    api.setHttpClient(MockClient((request) async {
+      started.complete();
+      return response.future;
+    }));
+    addTearDown(() {
+      api.setToken('');
+      api.setHttpClient(http.Client());
+    });
+    service.dispose();
+    service = DuelSocketService('http://localhost', api.token,
+        openSocket: (_, options) => wire, renewAccessToken: api.renewAccessToken);
+    final duel = DuelProvider(api, openSocket: (_, token) => service)..setAccount(7);
+    addTearDown(duel.dispose);
+    duel.initialize();
+    final connections = wire.connections;
+    wire.handlers['connect_error']!(_authenticationError);
+    await started.future;
+    api.setToken('next-account', userId: 8, refreshToken: 'next-refresh');
+    duel.setAccount(8);
+    response.complete(http.Response('{"token":"old-account"}', 200));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(api.token, 'next-account');
+    expect(wire.connections, connections);
+    expect(wire.sent, isEmpty);
   });
 
   test('a new wager clears the previous queued result lookup', () async {

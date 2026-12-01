@@ -7,7 +7,7 @@ enum DuelState { idle, searching, playing, finished, error }
 
 class DuelProvider with ChangeNotifier {
   final ApiService _apiService;
-  final DuelSocketService Function(String, String?) _openSocket;
+  final DuelSocketService Function(String, String?)? _openSocket;
   final Future<void> Function()? _refreshWallet;
   Future<bool>? _resultBalanceRefresh;
   Timer? _resultRetry;
@@ -40,7 +40,7 @@ class DuelProvider with ChangeNotifier {
     this._apiService, {
     DuelSocketService Function(String, String?)? openSocket,
     Future<void> Function()? refreshWallet,
-  })  : _openSocket = openSocket ?? DuelSocketService.new,
+  })  : _openSocket = openSocket,
         _refreshWallet = refreshWallet;
 
   // Getters
@@ -81,7 +81,8 @@ class DuelProvider with ChangeNotifier {
     final baseUrl = ApiService.baseUrl;
     final token = _apiService.token;
     
-    _socketService = _openSocket(baseUrl, token);
+    _socketService = _openSocket?.call(baseUrl, token) ??
+        DuelSocketService(baseUrl, token, renewAccessToken: _apiService.renewAccessToken);
     _setupListeners();
   }
 
