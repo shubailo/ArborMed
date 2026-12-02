@@ -14,6 +14,11 @@ class ApiException implements Exception {
   String toString() => 'ApiException($statusCode): $message';
 }
 
+/// The body of a successful API response could not be decoded or validated.
+class InvalidApiResponseException extends FormatException {
+  const InvalidApiResponseException(super.message);
+}
+
 /// 401 Unauthorized — token expired or invalid.
 class AuthException extends ApiException {
   const AuthException({super.message = 'Authentication failed', super.body})

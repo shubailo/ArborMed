@@ -10,8 +10,9 @@ import '../../../database/database.dart';
 import '../../../database/connection/browser_storage.dart';
 import '../../../services/api_service.dart';
 
-/// Durable FIFO for practice answers. A receipt and its local progress change
-/// are acknowledged in one SQLite transaction, even after an app restart.
+/// Durable queue for practice answers. Undecodable receipts are retried while
+/// later answers continue to sync. Receipts and local progress are saved in
+/// the same SQLite transaction.
 class SubmissionQueue {
   final AppDatabase db;
   final ApiService api;
@@ -66,11 +67,12 @@ class SubmissionQueue {
   }
 
   Future<void> _run(int userId, int generation) async {
+    final deferred = <String>{};
     try {
       int startedAt;
       do {
         startedAt = _insertions;
-        await _drain(userId, generation);
+        await _drain(userId, generation, deferred);
       } while (_active(userId, generation) && startedAt != _insertions);
     } catch (error) {
       if (!_active(userId, generation) || error is SubmissionStorageUnavailable) return;
@@ -131,20 +133,28 @@ class SubmissionQueue {
           (key) => result[key] != null && result[key] is! int,
         ) ||
         (result['streakProgress'] != null && result['streakProgress'] is! num)) {
-      throw const FormatException('Invalid quiz receipt');
+      throw const InvalidApiResponseException('Invalid quiz receipt');
     }
     return result;
   }
 
-  Future<void> _drain(int userId, int generation) async {
+  Future<void> _drain(
+      int userId, int generation, Set<String> deferred) async {
     await db.ensureSubmissionStorage();
+    var after = 0;
     while (_active(userId, generation)) {
       final row = await db.customSelect(
-        'SELECT * FROM pending_submissions WHERE user_id = ? AND failure IS NULL ORDER BY sequence LIMIT 1',
-        variables: [Variable.withInt(userId)],
+        '''SELECT * FROM pending_submissions
+           WHERE user_id = ? AND failure IS NULL AND sequence > ?
+           ORDER BY sequence LIMIT 1''',
+        variables: [Variable.withInt(userId), Variable.withInt(after)],
       ).getSingleOrNull();
       if (row == null || !_active(userId, generation)) return;
       final id = row.read<String>('submission_id');
+      if (deferred.contains(id)) {
+        after = row.read<int>('sequence');
+        continue;
+      }
       late final Map<String, dynamic> payload;
       try {
         final data = jsonDecode(row.read<String>('payload'));
@@ -162,6 +172,14 @@ class SubmissionQueue {
       late final Map<String, dynamic> receipt;
       try {
         receipt = _validatedReceipt(await api.post('/quiz/answer', payload), id);
+      } on InvalidApiResponseException {
+        if (!_active(userId, generation)) return;
+        // The server might already have recorded the answer. Retry the same ID.
+        deferred.add(id);
+        after = row.read<int>('sequence');
+        debugPrint('Quiz receipt could not be read; retry scheduled.');
+        _retryLater();
+        continue;
       } on ApiException catch (e) {
         // A permanently rejected question must not block later answers.
         if (![400, 404, 409, 422].contains(e.statusCode)) rethrow;

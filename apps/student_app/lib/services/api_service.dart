@@ -138,7 +138,11 @@ class ApiService {
       if (payload != null) request.body = payload;
       return http.Response.fromStream(await _client.send(request));
     }, useSessionToken: useSessionToken);
-    return _handleResponse(response);
+    try {
+      return _handleResponse(response);
+    } on FormatException {
+      throw const InvalidApiResponseException('Invalid JSON response');
+    }
   }
 
   Map<String, String> _getHeaders(String? token) {
