@@ -13,7 +13,7 @@ ArborMed is a bilingual medical education app. Students practise clinical questi
 
 ## Run locally
 
-Use Node.js 24, npm, Flutter 3.38.9 and PostgreSQL. The backend expects a database with the ArborMed schema. An existing installation or a verified schema backup is needed for the historical baseline.
+Use Node.js 24, npm, Flutter 3.38.9 and PostgreSQL 17. The backend can initialize an empty database or upgrade an existing ArborMed installation.
 
 1. From `services/backend`, run `npm ci`.
 2. Create `services/backend/.env` with `NODE_ENV=development`, `DATABASE_URL`, and a randomly generated `JWT_SECRET`. Point local development at a separate database. Set up a mail provider for registration and recovery. The backend supports SMTP with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, or Resend with its API key in `SMTP_PASS` and a verified `VERIFIED_SENDER`. Google sign-in requires `GOOGLE_CLIENT_ID`.
@@ -22,7 +22,14 @@ Use Node.js 24, npm, Flutter 3.38.9 and PostgreSQL. The backend expects a databa
 
 ## Database migrations
 
-`services/backend/migrations` is the migration directory. Files through version 050, unnumbered scripts and the files under `legacy-variants/` preserve the historical SQL. Some used provider-specific roles or extensions, multiple files shared version numbers, and some depended on changes made outside Git.
+`services/backend/migrations` is the migration directory. Files through version 050, unnumbered scripts and the files under `legacy-variants/` preserve the historical SQL. For a fresh install, run the following with a PostgreSQL owner connection that can create roles and extensions:
+
+```sh
+cd services/backend
+npm run migrate -- --init
+```
+
+Initialization requires an empty public schema. It restores the versioned schema and reference catalogues through 073, records the verified migration history, and applies newer migrations. Synthetic test users and work are provisioned separately. The portable `med_buddy_app` role has scoped data grants and policies, with read access to the ledger. Give the app a login for that role in your database configuration and use it for the runtime `DATABASE_URL`.
 
 Before the first upgrade, take a backup and compare a restored copy with the schema used by the running application. Run the following as the schema owner. A PostgreSQL transaction pooler cannot hold a session advisory lock across files. Set `MIGRATION_DATABASE_URL` to a direct or session-mode connection when the app uses a transaction pooler.
 
@@ -32,7 +39,7 @@ npm run migrate -- --baseline
 npm run migrate
 ```
 
-The first command checks core columns and records the operator's baseline. It does not reconstruct or certify historical data. The second applies new numbered files under a lock and records each checksum in the same transaction as its SQL. Subsequent releases use `npm run migrate`. To initialise an empty database, restore a verified ArborMed baseline first. Create future migrations with unique numbers and transactional SQL.
+The first command checks core columns and records the operator's baseline. The second applies new numbered files under a lock and records each checksum in the same transaction as its SQL. Subsequent releases and retries use `npm run migrate`. Create future migrations with unique numbers and transactional SQL.
 
 Migration 066 repairs unambiguous historical answer keys and marks unresolved questions inactive. It matches the original bilingual prompt, options, content, type and answer so locally edited records are preserved. The repository corpus currently has 3,816 active questions and 213 awaiting editorial review.
 
@@ -47,9 +54,28 @@ Run `npm run migrate -- --plan` with the migration connection to see which files
 - Set `ALLOWED_ORIGINS` to a comma-separated list of exact additional web origins. Native clients can omit the Origin header. The ArborMed Netlify production origin is included.
 - Set `SUPER_ADMIN_USER_ID` to the existing admin account that manages administrators and subject assignments. Installations using a configured `SUPER_ADMIN_EMAIL` can continue using that setting until they switch to the stable user ID.
 - New production image uploads use a public, read-only-for-visitors Supabase Storage bucket. Set `SUPABASE_URL`, `SUPABASE_UPLOAD_BUCKET` and the backend-only `SUPABASE_SERVICE_ROLE_KEY`. Existing image URLs still resolve from `services/backend/uploads/`. Back up any images held only on a running host before replacing it. The repository cannot recover an ephemeral host's files.
-- Netlify builds the web app from the checked-out Dart sources with `bash scripts/build_web.sh`. Set `API_URL` and any web Firebase configuration in the build environment. The script passes supported values to Flutter. The SQLite WASM module and Drift worker under `apps/student_app/web` must match the versions in `pubspec.lock`.
+- The production ArborMed project on Netlify uses uploaded builds. From a clean checkout of the approved web commit, run `bash scripts/build_web.sh` and check `apps/student_app/build/web/release.json` before uploading. The release script checks the checkout at the start and before writing the commit metadata. Run the Netlify CLI from the repository root with the intended project linked and pass `--no-build --dir apps/student_app/build/web` to upload the verified files with the headers and redirects in `netlify.toml`. A Git-connected project can run the same build command directly. Set `API_URL` and any web Firebase configuration in the build environment. The script passes supported values to Flutter. The SQLite WASM module and Drift worker under `apps/student_app/web` must match the versions in `pubspec.lock`.
 - For this upgrade, migrate first and release the backend and student app together. Verify registration mail, reset mail, image upload and a quiz submission on staging. Accounts previously marked verified during shortcut registration cannot be identified by the verification flag alone.
 - A historical migration contained a fixed login password for the backend database role. If it was used, rotate the role credential at the database provider and update the deployment secret.
+
+After both hosts finish deploying, compare the live builds with the full Git commits approved for release:
+
+```sh
+node scripts/check_release.cjs https://med-buddy-lrri.onrender.com https://arbor-med.netlify.app BACKEND_SHA WEB_SHA
+```
+
+Each host serves its commit at `/release.json`. The check also requires the backend to report readiness for the same commit at `/health`. The **Verify ArborMed release** workflow runs this check on demand with the approved backend and web commits. Record CI, this live release check, and the authenticated smoke test separately. Run the migration check with the runtime database role as described above.
+
+The Flutter CI job also runs the two-tab offline practice check against a fresh PostgreSQL database through the application server. To reproduce it locally, build the probe with `bash scripts/build_web.sh --check`, install the backend dependencies, and initialize a disposable local `arbormed_bootstrap` database. Run `node --test scripts/test_web_quiz_queue.cjs` with `ARBORMED_QUIZ_PROBE` set to `apps/student_app/build/quiz_probe` and `ARBORMED_QUIZ_RUNTIME_DATABASE_URL` set to the loopback connection for its `med_buddy_app` role.
+
+Before resuming feature work, run the critical flows below against the approved release. Use designated test accounts for the live duel and record each player's starting balance, wager and match ID. After both have answered, disconnect one player before the final event, then reconnect and retrieve the result twice. Compare both participants' scores and final balances against the stake and payout.
+
+| Flow | Pass condition |
+|---|---|
+| Practice | A queued answer survives reload. Two tabs can retry it with one server credit. A late receipt preserves the newer Bloom level and study progress. |
+| Duel and balance | Expired access can be refreshed. Both players can retrieve the final score again with the same payout and balance. An expired unfinished match is refunded once after a server restart. |
+| Admin and ECG | A student sees the saved English and Hungarian question, ECG image and actual grading result. A student account cannot edit either record. |
+| Release and recovery | The approved backend and web commits match live metadata. Readiness passes with the runtime role. A fresh database initializes and a previously interrupted upgrade resumes from its ledger. |
 
 ## Checks
 

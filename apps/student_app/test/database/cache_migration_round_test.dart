@@ -38,7 +38,7 @@ void main() {
     expect(
         (await db.customSelect('PRAGMA user_version').getSingle())
             .data['user_version'],
-        7);
+        8);
   });
   test('upgrading version 6 preserves offline submissions for the new receipt table', () async {
     final db = open((raw) {

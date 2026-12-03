@@ -67,10 +67,10 @@ describe('quizController Unit Tests', () => {
       req.body = { submissionId: 'eeabf5b6-cc45-475b-8ab0-55fb047561f9', questionId: 8, userAnswer: 'A' };
       db.query.mockImplementation(async (sql) => ({
         rows: sql.includes('FROM responses')
-          ? [{ question_id: 8, submission_input: 'A', submission_result: result }] : [],
+          ? [{ response_id: '9007199254740993', question_id: 8, submission_input: 'A', submission_result: result }] : [],
       }));
       await quizController.submitAnswer(req, res, next);
-      expect(res.json).toHaveBeenCalledWith(result);
+      expect(res.json).toHaveBeenCalledWith({ ...result, responseId: '9007199254740993' });
       expect(pedagogicalEngine.resolveResponse).not.toHaveBeenCalled();
       expect(economyService.processQuizCoinReward).not.toHaveBeenCalled();
     });

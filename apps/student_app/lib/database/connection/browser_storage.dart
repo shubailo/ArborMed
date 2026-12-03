@@ -38,6 +38,7 @@ class BrowserStorageConnection extends DatabaseConnection {
   Future<void> ensureAdditiveSchema(
     QueryExecutorUser user, {
     required int compatiblePreviousVersion,
+    Set<int> alsoCompatible = const {},
     required Future<void> Function() createMissingTables,
   }) async {
     final check = _schemaCheck ??= () async {
@@ -45,7 +46,9 @@ class BrowserStorageConnection extends DatabaseConnection {
       final versions = await runSelect('PRAGMA user_version', []);
       final actual = versions.single['user_version'];
       if (actual == user.schemaVersion) return;
-      if (actual != compatiblePreviousVersion) throw BrowserSchemaUpgradeRequired();
+      if (actual != compatiblePreviousVersion && !alsoCompatible.contains(actual)) {
+        throw BrowserSchemaUpgradeRequired();
+      }
       // An active SharedWorker can skip beforeOpen for a newer app tab.
       // Add only compatible tables here. The next cold open records the version.
       await createMissingTables();

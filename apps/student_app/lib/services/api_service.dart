@@ -139,7 +139,12 @@ class ApiService {
       return http.Response.fromStream(await _client.send(request));
     }, useSessionToken: useSessionToken);
     try {
-      return _handleResponse(response);
+      final result = _handleResponse(response);
+      if (endpoint == '/quiz/answer' && result is Map<String, dynamic> &&
+          response.headers['x-arbormed-progress-superseded'] == '1') {
+        return {...result, 'progressSuperseded': true};
+      }
+      return result;
     } on FormatException {
       throw const InvalidApiResponseException('Invalid JSON response');
     }

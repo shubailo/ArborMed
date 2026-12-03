@@ -3,6 +3,7 @@ const { readdirSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 
 const directory = path.join(__dirname, '../../migrations');
+const bootstrapDirectory = path.join(directory, 'bootstrap');
 const baseline = '050_verified_legacy_schema';
 const baselineChecksum = 'operator-verified';
 const lockId = 185872925;
@@ -108,7 +109,43 @@ async function protectLedger(client) {
     END $permissions$`);
 }
 
-async function migrate(client, { baselineOnly = false, dir = directory } = {}) {
+function bootstrapRelease(migrations) {
+  const entries = JSON.parse(readFileSync(path.join(bootstrapDirectory, '073_manifest.json'), 'utf8'));
+  const expected = [[baseline, baselineChecksum],
+    ...migrations.filter(item => item.version <= 73).map(({ file, checksum }) => [file, checksum])];
+  if (JSON.stringify(entries) !== JSON.stringify(expected) || !entries.at(-1)?.[0].startsWith('073_')) {
+    throw new Error('The bootstrap snapshot does not match the migration history through 073.');
+  }
+  return entries;
+}
+
+async function initializeDatabase(client, backend, applied, migrations) {
+  if (applied.size) throw new Error('This database already has a migration history. Run npm run migrate.');
+  const entries = bootstrapRelease(migrations);
+  await transaction(client, backend, async () => {
+    const { rows: [state] } = await client.query(`
+      SELECT EXISTS (
+        SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+        UNION ALL
+        SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+        UNION ALL
+        SELECT FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'public' AND t.typtype IN ('d', 'e', 'r')
+      ) AS occupied`);
+    if (state.occupied) throw new Error('Initialization requires an empty public schema. Existing databases must use their migration history.');
+    await client.query(readFileSync(path.join(bootstrapDirectory, '073_schema.sql'), 'utf8'));
+    await client.query(readFileSync(path.join(bootstrapDirectory, '073_reference.sql'), 'utf8'));
+    await client.query(`INSERT INTO public.arbormed_schema_migrations(filename, checksum)
+      SELECT * FROM unnest($1::text[], $2::text[])`,
+    [entries.map(([file]) => file), entries.map(([, checksum]) => checksum)]);
+    await protectLedger(client);
+  });
+  return new Map(entries);
+}
+
+async function migrate(client, { baselineOnly = false, initialize = false, dir = directory } = {}) {
   const migrations = baselineOnly ? [] : loadMigrations(dir);
   // One session owns the lock until all pending files are applied.
   const { rows: [lock] } = await client.query(
@@ -116,7 +153,7 @@ async function migrate(client, { baselineOnly = false, dir = directory } = {}) {
   if (!lock.acquired) throw new Error('Another migration is running. Retry after it finishes.');
   let failed = false;
   try {
-    const applied = await readApplied(client);
+    let applied = await readApplied(client);
     if (baselineOnly) {
       checkBaseline(applied);
       if (!applied.has(baseline) && applied.size) throw new Error('Cannot record a baseline over existing forward migrations.');
@@ -136,6 +173,7 @@ async function migrate(client, { baselineOnly = false, dir = directory } = {}) {
       });
       return;
     }
+    if (initialize) applied = await initializeDatabase(client, lock.backend, applied, migrations);
     const pending = pendingMigrations(applied, migrations);
     await transaction(client, lock.backend, () => protectLedger(client));
     for (const { file, sql, checksum } of pending) {
@@ -170,9 +208,10 @@ if (require.main === module) {
   const check = args.length === 1 && args[0] === '--check';
   const plan = args.length === 1 && args[0] === '--plan';
   const baselineOnly = args.length === 1 && args[0] === '--baseline';
+  const initialize = args.length === 1 && args[0] === '--init';
   (async () => {
-    if (args.length && !check && !plan && !baselineOnly) {
-      throw new Error('Usage: npm run migrate [-- --baseline|--check|--plan]');
+    if (args.length && !check && !plan && !baselineOnly && !initialize) {
+      throw new Error('Usage: npm run migrate [-- --baseline|--check|--init|--plan]');
     }
     const url = check ? process.env.DATABASE_URL : process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL;
     if (!url) throw new Error('A database URL is required for migration commands');
@@ -188,7 +227,7 @@ if (require.main === module) {
       } else if (plan) {
         console.log(JSON.stringify({ pending: await planMigrations(client) }));
       } else {
-        await migrate(client, { baselineOnly });
+        await migrate(client, { baselineOnly, initialize });
       }
     }
     finally { await client.end(); }

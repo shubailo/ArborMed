@@ -1,6 +1,12 @@
 import 'dart:async';
 
 import 'package:arbor_med/features/analytics/models/ecg_case.dart';
+import 'package:arbor_med/features/ecg/screens/ecg_practice_screen.dart';
+import 'package:arbor_med/features/ecg/widgets/basic_interpretation_page.dart';
+import 'package:arbor_med/features/ecg/widgets/diagnosis_management_page.dart';
+import 'package:arbor_med/features/ecg/widgets/ecg_image_viewer.dart';
+import 'package:arbor_med/features/ecg/widgets/ecg_report_card.dart';
+import 'package:arbor_med/features/ecg/widgets/morphology_page.dart';
 import 'package:arbor_med/generated/l10n/app_localizations.dart';
 import 'package:arbor_med/screens/admin/ecg_editor_dialog.dart';
 import 'package:arbor_med/services/admin_question_provider.dart';
@@ -34,7 +40,7 @@ void main() {
     api.onPut = (_, data) async { saved = data; return {'id': 88, ...data}; };
   });
 
-  Future<AppLocalizations> open(WidgetTester tester) async {
+  Future<AppLocalizations> open(WidgetTester tester, {ECGCase? ecgCase}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1200, 4000);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -49,7 +55,7 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(builder: (context) => Scaffold(body: TextButton(
           onPressed: () => showDialog<void>(context: context, builder: (_) => ECGEditorDialog(
-            ecgCase: ECGCase(id: 88, diagnosisId: 1, imageUrl: '/uploads/ecg/case_001.png',
+            ecgCase: ecgCase ?? ECGCase(id: 88, diagnosisId: 1, imageUrl: '/uploads/ecg/case_001.png',
               difficulty: 'intermediate', findings: original), onSaved: () {})),
           child: const Text('Open')))),
       ),
@@ -83,6 +89,115 @@ void main() {
     expect(saved?['findings_json'], {...original, 'history':'Changed vignette'});
     expect(saved?['difficulty'], 'intermediate');
   });
+
+  testWidgets('student practice uses the history, trace and diagnosis saved by an administrator', (tester) async {
+    final student = MockAuthProvider();
+    final studentApi = student.apiService as MockApiService;
+    final studentContent = AdminQuestionProvider(student);
+    addTearDown(studentContent.dispose);
+    final originalCase = {
+      'id': 88, 'image_url': '/uploads/ecg/old.png', 'difficulty': 'intermediate',
+      'findings_json': {'history': 'Previously displayed history'},
+    };
+    const diagnoses = [
+      {'id': 1, 'code': 'D1', 'name_en': 'Initial diagnosis', 'name_hu': 'Korábbi diagnózis'},
+      {'id': 2, 'code': 'D2', 'name_en': 'Saved diagnosis', 'name_hu': 'Mentett diagnózis'},
+    ];
+    api.onGet = (_) async => diagnoses;
+    var listed = true;
+    var loadFails = false;
+    studentApi.onGet = (endpoint) async {
+      if (endpoint != '/ecg/cases') return diagnoses;
+      if (loadFails) throw StateError('case service unavailable');
+      if (!listed) return [];
+      final current = saved;
+      return [if (current == null) originalCase else {
+        'id': 88, 'image_url': current['image_url'], 'difficulty': current['difficulty'],
+        'findings_json': {'history': current['findings_json']['history']},
+      }];
+    };
+    studentApi.onPost = (endpoint, answer) async {
+      expect(endpoint, '/ecg/cases/88/interpretations');
+      final current = saved!;
+      return {
+        'case': {'id': 88, ...current},
+        'primaryCorrect': answer['diagnosisId'] == current['diagnosis_id'],
+        'secondaryCorrect': (answer['secondaryDiagnosisIds'] as List).isEmpty,
+      };
+    };
+    await studentContent.fetchECGCases();
+
+    const updatedImage = '/uploads/ecg/saved.png';
+    final labels = await open(tester, ecgCase: ECGCase(
+      id: 88, diagnosisId: 1, imageUrl: updatedImage,
+      difficulty: 'intermediate', findings: original,
+    ));
+    await tester.enterText(field(labels.adminEcgSignalmentHistory), 'Saved history');
+    await tester.tap(find.byType(DropdownButton<int>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('D2 - Saved diagnosis').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(labels.adminEcgSaveCase));
+    await tester.pumpAndSettle();
+    expect(saved?['image_url'], updatedImage);
+    expect(saved?['diagnosis_id'], 2);
+    expect(studentContent.ecgCases.single.imageUrl, originalCase['image_url']);
+
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => ThemeService()),
+        ChangeNotifierProvider.value(value: studentContent),
+      ],
+      child: const MaterialApp(home: ECGPracticeScreen()),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Saved history'), findsOneWidget);
+    expect(tester.widget<EcgImageViewer>(find.byType(EcgImageViewer)).imageUrl, updatedImage);
+
+    Future<void> nextStep() async {
+      await tester.tap(find.text('NEXT STEP'));
+      await tester.pumpAndSettle();
+    }
+
+    await nextStep();
+    tester.widget<BasicInterpretationPage>(find.byType(BasicInterpretationPage))
+      ..onRhythmRegularityChanged('Regular')
+      ..onConductionRatioChanged('1:1')
+      ..onPrCategoryChanged('Normal')
+      ..onQrsCategoryChanged('Normal')
+      ..onQtCategoryChanged('Normal')
+      ..rateController.text = '100';
+    await nextStep();
+    tester.widget<MorphologyPage>(find.byType(MorphologyPage))
+      ..onAxisChanged('Normal')
+      ..onPWaveMorphChanged('Normal')
+      ..onAtrialEnlargementChanged('None')
+      ..onHypertrophyChanged('None')
+      ..onBbbChanged('None')
+      ..onQWavesChanged('None')
+      ..onIschemiaChanged('None')
+      ..onTWaveChanged('Normal');
+    await nextStep();
+    tester.widget<DiagnosisManagementPage>(find.byType(DiagnosisManagementPage))
+        .onDiagnosisSelected(2);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SUBMIT ANALYSIS'));
+    await tester.pumpAndSettle();
+    expect(find.text('Correct Primary Diagnosis'), findsOneWidget);
+    expect(find.text('D2 - Saved diagnosis'), findsOneWidget);
+
+    listed = false;
+    loadFails = true;
+    tester.widget<ECGReportCard>(find.byType(ECGReportCard)).onNextCase();
+    await tester.pumpAndSettle();
+    expect(find.text('Could not load ECG practice.'), findsOneWidget);
+    loadFails = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('No ECG cases available.'), findsOneWidget);
+  });
+
   testWidgets('the editor displays the stored legacy dropdown value', (tester) async {
     await open(tester);
     expect(find.text('Historical value').hitTestable(), findsOneWidget);

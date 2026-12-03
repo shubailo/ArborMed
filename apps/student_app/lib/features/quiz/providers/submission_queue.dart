@@ -45,14 +45,16 @@ class SubmissionQueue {
     final payload = {...answer, 'submissionId': id, 'submissionUserId': userId};
     final encoded = jsonEncode(payload);
     final generation = _generation;
-    await db.ensureSubmissionStorage();
-    if (!_active(userId, generation)) {
-      throw StateError('The active quiz account changed');
-    }
-    await db.customStatement(
-      'INSERT INTO pending_submissions (submission_id,user_id,topic_slug,payload,created_at) VALUES (?,?,?,?,?)',
-      [id, userId, topic, encoded, DateTime.now().millisecondsSinceEpoch],
-    );
+    await db.withSubmissionAccess(() async {
+      await db.ensureSubmissionStorage();
+      if (!_active(userId, generation)) {
+        throw StateError('The active quiz account changed');
+      }
+      await db.customStatement(
+        'INSERT INTO pending_submissions (submission_id,user_id,topic_slug,payload,created_at) VALUES (?,?,?,?,?)',
+        [id, userId, topic, encoded, DateTime.now().millisecondsSinceEpoch],
+      );
+    });
     _insertions++;
     return id;
   }
@@ -88,14 +90,17 @@ class SubmissionQueue {
 
   Future<void> _reject(
       String id, int userId, String message, int generation) async {
-    final changed = await db.customUpdate(
-      'UPDATE pending_submissions SET failure = ? WHERE submission_id = ? AND user_id = ? AND failure IS NULL',
-      variables: [
-        Variable.withString(message),
-        Variable.withString(id),
-        Variable.withInt(userId)
-      ],
-    );
+    final changed = await db.withSubmissionAccess(() async {
+      if (!_active(userId, generation)) return 0;
+      return db.customUpdate(
+        'UPDATE pending_submissions SET failure = ? WHERE submission_id = ? AND user_id = ? AND failure IS NULL',
+        variables: [
+          Variable.withString(message),
+          Variable.withString(id),
+          Variable.withInt(userId),
+        ],
+      );
+    });
     if (changed == 1 && _active(userId, generation)) {
       _receipts.add({'submissionId': id, 'error': message});
     }
@@ -104,8 +109,11 @@ class SubmissionQueue {
   bool _active(int userId, int generation) =>
       !_closed && api.userId == userId && _generation == generation;
 
-  Future<Map<String, dynamic>?> readReceipt(int userId, String id) async {
+  Future<Map<String, dynamic>?> readReceipt(int userId, String id,
+      {String? fallbackTopic}) => db.withSubmissionAccess(() async {
     final generation = _generation;
+    if (!_active(userId, generation)) return null;
+    await db.ensureSubmissionStorage();
     if (!_active(userId, generation)) return null;
     final row = await db.customSelect(
       '''SELECT payload, NULL AS failure FROM submission_receipts
@@ -118,14 +126,29 @@ class SubmissionQueue {
     if (row == null || !_active(userId, generation)) return null;
     final failure = row.readNullable<String>('failure');
     if (failure != null) return {'submissionId': id, 'error': failure};
-    return _validatedReceipt(jsonDecode(row.read<String>('payload')), id);
-  }
+    final receipt = _validatedReceipt(jsonDecode(row.read<String>('payload')), id);
+    final topic = receipt['topicSlug'] as String? ?? fallbackTopic;
+    if (receipt['progressSuperseded'] == true || receipt['latestProgress'] != null) {
+      return {...receipt, 'progressApplied': false};
+    }
+    if (topic == null) return receipt;
+    final current = await db.readTopicProgressVersion(userId, topic);
+    if (!_active(userId, generation)) return null;
+    return current == receipt['responseId']
+        ? receipt
+        : {...receipt, 'progressApplied': false};
+  });
+
+  static final _responseId = RegExp(r'^[1-9][0-9]*$');
 
   Map<String, dynamic> _validatedReceipt(Object? result, String id) {
     if (result is! Map<String, dynamic> ||
         result['submissionId'] != id ||
         result.containsKey('error') ||
         result['isCorrect'] is! bool ||
+        (result.containsKey('responseId') &&
+            (result['responseId'] is! String ||
+                !_responseId.hasMatch(result['responseId'] as String))) ||
         const ['topicSlug', 'explanation', 'explanation_en', 'explanation_hu'].any(
           (key) => result[key] != null && result[key] is! String,
         ) ||
@@ -135,20 +158,34 @@ class SubmissionQueue {
         (result['streakProgress'] != null && result['streakProgress'] is! num)) {
       throw const InvalidApiResponseException('Invalid quiz receipt');
     }
+    final latestProgress = result['latestProgress'];
+    if (latestProgress != null) {
+      final receiptVersion = result['responseId'] as String?;
+      if (latestProgress is! Map<String, dynamic> ||
+          receiptVersion == null ||
+          latestProgress['responseId'] is! String ||
+          !_responseId.hasMatch(latestProgress['responseId'] as String) ||
+          BigInt.parse(latestProgress['responseId'] as String) <= BigInt.parse(receiptVersion) ||
+          const ['currentBloom', 'streak', 'mastery', 'level_correct_count'].any(
+            (key) => latestProgress[key] is! int,
+          )) {
+        throw const InvalidApiResponseException('Invalid current quiz progress');
+      }
+    }
     return result;
   }
 
   Future<void> _drain(
       int userId, int generation, Set<String> deferred) async {
-    await db.ensureSubmissionStorage();
+    await db.withSubmissionAccess(db.ensureSubmissionStorage);
     var after = 0;
     while (_active(userId, generation)) {
-      final row = await db.customSelect(
+      final row = await db.withSubmissionAccess(() => db.customSelect(
         '''SELECT * FROM pending_submissions
            WHERE user_id = ? AND failure IS NULL AND sequence > ?
            ORDER BY sequence LIMIT 1''',
         variables: [Variable.withInt(userId), Variable.withInt(after)],
-      ).getSingleOrNull();
+      ).getSingleOrNull());
       if (row == null || !_active(userId, generation)) return;
       final id = row.read<String>('submission_id');
       if (deferred.contains(id)) {
@@ -188,27 +225,44 @@ class SubmissionQueue {
         continue;
       }
       if (!_active(userId, generation)) return;
-      final acknowledged = await db.transaction(() async {
-        if (!_active(userId, generation)) return false;
+      final acknowledged = await db.withSubmissionAccess(() =>
+          db.transaction<Map<String, dynamic>?>(() async {
+        if (!_active(userId, generation)) return null;
         final removed = await db.customUpdate(
           'DELETE FROM pending_submissions WHERE submission_id = ? AND user_id = ? AND failure IS NULL',
           variables: [Variable.withString(id), Variable.withInt(userId)],
         );
-        if (removed == 0) return false;
+        if (removed == 0) return null;
+        // A persisted review route is a UI label, not a database topic.
+        final topic =
+            receipt['topicSlug'] as String? ?? row.read<String>('topic_slug');
+        final savedReceipt = {...receipt, 'topicSlug': topic};
         await db.customStatement(
           'INSERT INTO submission_receipts (submission_id, user_id, payload) VALUES (?, ?, ?)',
-          [id, userId, jsonEncode(receipt)],
+          [id, userId, jsonEncode(savedReceipt)],
         );
         await db.customStatement('''
           DELETE FROM submission_receipts WHERE sequence <= (
             SELECT sequence FROM submission_receipts ORDER BY sequence DESC LIMIT 1 OFFSET 256
           )
         ''');
-        // Older receipts lack the server topic. A persisted review route is
-        // a UI label, so it cannot identify a database topic.
-        final topic =
-            receipt['topicSlug'] as String? ?? row.read<String>('topic_slug');
-        if (topic == 'review' || topic.isEmpty) return true;
+        if (topic == 'review' || topic.isEmpty) return savedReceipt;
+        final previousVersion = await db.readTopicProgressVersion(userId, topic);
+        final latestProgress = receipt['latestProgress'] as Map<String, dynamic>?;
+        final candidate = latestProgress ?? (receipt['progressSuperseded'] == true ? null : receipt);
+        final responseId = candidate?['responseId'] as String?;
+        final applyProgress = candidate != null &&
+            (previousVersion == null ||
+                (responseId != null &&
+                    BigInt.parse(responseId) > BigInt.parse(previousVersion)));
+        final progress = applyProgress ? candidate : null;
+        if (applyProgress && responseId != null) {
+          await db.customStatement('''
+            INSERT INTO topic_progress_versions (user_id,topic_slug,response_id)
+            VALUES (?,?,?)
+            ON CONFLICT(user_id,topic_slug) DO UPDATE SET response_id=excluded.response_id
+          ''', [userId, topic, responseId]);
+        }
         await db.customStatement('''
           INSERT INTO topic_progress (user_id,topic_slug,current_bloom_level,current_streak,mastery_score,
             level_correct_count,total_answered,correct_answered,last_studied_at)
@@ -224,20 +278,24 @@ class SubmissionQueue {
         ''', [
           userId,
           topic,
-          receipt['currentBloom'] ?? 1,
-          receipt['streak'] ?? 0,
-          receipt['mastery'] ?? 0,
-          receipt['level_correct_count'] ?? 0,
+          progress?['currentBloom'] ?? 1,
+          progress?['streak'] ?? 0,
+          progress?['mastery'] ?? 0,
+          progress?['level_correct_count'] ?? 0,
           receipt['isCorrect'] ? 1 : 0,
           row.read<int>('created_at') ~/ 1000,
-          receipt['currentBloom'],
-          receipt['streak'],
-          receipt['mastery'],
-          receipt['level_correct_count'],
+          progress?['currentBloom'],
+          progress?['streak'],
+          progress?['mastery'],
+          progress?['level_correct_count'],
         ]);
-        return true;
-      });
-      if (acknowledged && _active(userId, generation)) _receipts.add(receipt);
+        return applyProgress && latestProgress == null
+            ? savedReceipt
+            : {...savedReceipt, 'progressApplied': false};
+      }));
+      if (acknowledged != null && _active(userId, generation)) {
+        _receipts.add(acknowledged);
+      }
     }
   }
 

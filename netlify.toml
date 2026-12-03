@@ -3,6 +3,12 @@
   command = "bash scripts/build_web.sh"
 
 [[headers]]
+  for = "/release.json"
+  [headers.values]
+    Cache-Control = "no-store"
+    Content-Type = "application/json"
+
+[[headers]]
   for = "/*.wasm"
   [headers.values]
     Content-Type = "application/wasm"

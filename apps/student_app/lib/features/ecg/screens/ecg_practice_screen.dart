@@ -1,9 +1,10 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../features/analytics/models/ecg_case.dart';
 import '../../../features/analytics/models/ecg_diagnosis.dart';
 import '../../../services/admin_question_provider.dart';
-import '../../../services/api_service.dart';
 import '../../../theme/cozy_theme.dart';
 import '../services/ecg_grading_service.dart';
 import '../widgets/basic_interpretation_page.dart';
@@ -93,9 +94,14 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
     final stats = Provider.of<AdminQuestionProvider>(context, listen: false);
-    if (stats.ecgCases.isEmpty) await stats.fetchECGCases();
-    if (stats.ecgDiagnoses.isEmpty) await stats.fetchECGDiagnoses();
+    setState(() => _loading = true);
+    await stats.fetchECGCases();
+    if (!mounted) return;
+    if (stats.ecgCases.isNotEmpty && stats.ecgDiagnoses.isEmpty) {
+      await stats.fetchECGDiagnoses();
+    }
 
     if (mounted) {
       _loadNextCase();
@@ -134,8 +140,9 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
       _interactedSections.clear();
       _triedSubmit = false;
 
-      if (stats.ecgCases.isNotEmpty) {
-        _currentCase = (stats.ecgCases..shuffle()).first;
+      final cases = stats.ecgCases;
+      _currentCase = cases.isEmpty ? null : cases[Random().nextInt(cases.length)];
+      if (_currentCase != null) {
         _startTime = DateTime.now();
       }
       _currentPage = 0;
@@ -207,7 +214,7 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
 
     setState(() => _submitting = true);
     try {
-      final feedback = await ApiService()
+      final feedback = await stats.apiService
           .post('/ecg/cases/${_currentCase!.id}/interpretations', {
         'diagnosisId': submission.selectedDiagnosisId,
         'secondaryDiagnosisIds': submission.selectedSecondaryDiagnoses,
@@ -312,12 +319,23 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
       );
     }
 
-    if (_currentCase == null) {
+    final stats = context.read<AdminQuestionProvider>();
+    final loadFailed = stats.ecgCasesFailed || (_currentCase != null && stats.ecgDiagnosesFailed);
+    if (_currentCase == null || loadFailed) {
       return Scaffold(
         body: Center(
-          child: Text(
-            isHu ? "Nincsenek elérhető EKG esetek." : "No ECG cases available.",
-            style: TextStyle(color: palette.textPrimary),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                loadFailed
+                    ? (isHu ? 'Az EKG-gyakorlás nem tölthető be.' : 'Could not load ECG practice.')
+                    : (isHu ? 'Nincsenek elérhető EKG esetek.' : 'No ECG cases available.'),
+                style: TextStyle(color: palette.textPrimary),
+              ),
+              if (loadFailed)
+                TextButton(onPressed: _loadData, child: Text(isHu ? 'Újrapróbálkozás' : 'Retry')),
+            ],
           ),
         ),
       );
@@ -328,7 +346,7 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
         feedbackReport: _feedbackReport,
         currentCase: _currentCase,
         interactedSections: _interactedSections,
-        onNextCase: _loadNextCase,
+        onNextCase: _loadData,
       );
     }
 

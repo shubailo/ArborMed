@@ -3,7 +3,12 @@ const jwt = require('jsonwebtoken');
 
 jest.mock('../../src/config/db', () => ({ query: jest.fn() }));
 jest.mock('../../src/services/mailService', () => ({}));
+const originalCommit = process.env.RENDER_GIT_COMMIT;
+const releaseCommit = '2e5b29700376c59c3d7e362d29533996721d0894';
+process.env.RENDER_GIT_COMMIT = releaseCommit;
 const { app } = require('../../server');
+if (originalCommit === undefined) delete process.env.RENDER_GIT_COMMIT;
+else process.env.RENDER_GIT_COMMIT = originalCommit;
 const db = require('../../src/config/db');
 
 describe('readiness and ECG practice over HTTP', () => {
@@ -33,6 +38,14 @@ describe('readiness and ECG practice over HTTP', () => {
     beforeEach(() => db.query.mockReset());
     const auth = id => ({ Authorization: 'Bearer ' + jwt.sign({ id }, process.env.JWT_SECRET) });
 
+    test('serves the release commit independently of database readiness', async () => {
+        const version = await fetch(base + '/release.json');
+        expect(version.status).toBe(200);
+        expect(version.headers.get('cache-control')).toBe('no-store');
+        expect(await version.json()).toEqual({ commit: releaseCommit });
+        expect(db.query).not.toHaveBeenCalled();
+    });
+
     test('readiness reports database failures and liveness stays independent', async () => {
         db.query.mockRejectedValueOnce(new Error('database fixture unavailable'))
             .mockResolvedValueOnce({ rows: [{ now: '2030-01-01T00:00:00Z', ready: false }] })
@@ -49,6 +62,7 @@ describe('readiness and ECG practice over HTTP', () => {
         expect(await pending.json()).toMatchObject({ status: 'degraded' });
         const ready = await fetch(base + '/health');
         expect(ready.status).toBe(200);
+        expect(ready.headers.get('x-arbormed-commit')).toBe(releaseCommit);
         expect(await ready.json()).toMatchObject({ status: 'ok' });
     });
 

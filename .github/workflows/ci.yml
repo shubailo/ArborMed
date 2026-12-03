@@ -10,15 +10,17 @@ jobs:
         working-directory: services/backend
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: arbormed_test
         ports: ['5432:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/arbormed_test
-      DUEL_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/arbormed_test
+      TEST_DATABASE_URL: postgres://med_buddy_app:fixture@127.0.0.1:5432/arbormed_test
+      DUEL_TEST_DATABASE_URL: postgres://med_buddy_app:fixture@127.0.0.1:5432/arbormed_test
+      BOOTSTRAP_RUNTIME_DATABASE_URL: postgres://med_buddy_app:fixture@127.0.0.1:5432/arbormed_bootstrap
+      MIGRATION_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/arbormed_bootstrap
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,12 +29,54 @@ jobs:
           cache: npm
           cache-dependency-path: services/backend/package-lock.json
       - run: npm ci
+      - name: Initialize a fresh application database
+        env:
+          NODE_ENV: test
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE arbormed_bootstrap'
+          npm run migrate -- --init
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER ROLE med_buddy_app LOGIN PASSWORD 'fixture'" \
+            -c 'ALTER DATABASE arbormed_test OWNER TO med_buddy_app'
+          DATABASE_URL="$BOOTSTRAP_RUNTIME_DATABASE_URL" npm run migrate -- --check
       - run: npm run lint
       - run: npm test
+      - run: node --test ../../scripts/test_check_release.cjs
+      - run: node --test ../../scripts/test_build_web.cjs
       - run: node --test ../../scripts/test_web_entry.cjs
       - run: npm audit --omit=dev --audit-level=high
   flutter:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: arbormed_bootstrap
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: services/backend/package-lock.json
       - run: bash scripts/build_web.sh --check
+      - name: Initialize a fresh database for the browser test
+        working-directory: services/backend
+        env:
+          NODE_ENV: test
+          PGPASSWORD: postgres
+          MIGRATION_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/arbormed_bootstrap
+        run: |
+          npm ci
+          npm run migrate -- --init
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER ROLE med_buddy_app LOGIN PASSWORD 'fixture'"
+      - name: Check both browser tabs against the application database
+        env:
+          ARBORMED_QUIZ_PROBE: apps/student_app/build/quiz_probe
+          ARBORMED_QUIZ_RUNTIME_DATABASE_URL: postgres://med_buddy_app:fixture@127.0.0.1:5432/arbormed_bootstrap
+        run: node --test scripts/test_web_quiz_queue.cjs

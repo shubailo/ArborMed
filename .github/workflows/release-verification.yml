@@ -1,0 +1,34 @@
+name: Verify ArborMed release
+on:
+  workflow_dispatch:
+    inputs:
+      backend_sha:
+        description: Full approved Render commit SHA
+        required: true
+        type: string
+      web_sha:
+        description: Full approved Netlify commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the served commits and backend readiness
+        env:
+          BACKEND_SHA: ${{ inputs.backend_sha }}
+          WEB_SHA: ${{ inputs.web_sha }}
+        run: |
+          node scripts/check_release.cjs \
+            https://med-buddy-lrri.onrender.com \
+            https://arbor-med.netlify.app \
+            "$BACKEND_SHA" "$WEB_SHA"

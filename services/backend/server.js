@@ -26,7 +26,9 @@ const globalLimiter = rateLimit({
 app.use(helmet());
 
 const { corsOrigin } = require('./src/config/origins');
-app.use(cors({ origin: corsOrigin, credentials: true }));
+app.use(cors({
+    origin: corsOrigin, credentials: true, exposedHeaders: ['X-ArborMed-Progress-Superseded'],
+}));
 morgan.token('route-path', req => req.originalUrl.split('?')[0]);
 app.use(morgan(':method :route-path :status :response-time ms'));
 app.use(globalLimiter);
@@ -81,7 +83,13 @@ app.get('/ping', (req, res) => {
 
 const { releaseMigrations, readMigrationStatus } = require('./src/scripts/migrate');
 const manifest = releaseMigrations();
+const renderCommit = process.env.RENDER_GIT_COMMIT;
+const releaseCommit = /^[0-9a-f]{40}$/.test(renderCommit ?? '') ? renderCommit : null;
 let lastReadinessFailure;
+
+app.get('/release.json', (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ commit: releaseCommit });
+});
 
 function logReadinessFailure(details) {
     const message = JSON.stringify(details);
@@ -91,6 +99,8 @@ function logReadinessFailure(details) {
 }
 
 app.get('/health', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (releaseCommit) res.set('X-ArborMed-Commit', releaseCommit);
     try {
         const schema = await readMigrationStatus(db, manifest);
         if (!schema.ready) {

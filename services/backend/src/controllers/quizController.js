@@ -98,6 +98,22 @@ function sameSubmittedAnswer(first, second) {
   return isDeepStrictEqual(first, second);
 }
 
+async function replayReceipt(client, userId, saved) {
+  const receipt = { ...saved.submission_result, responseId: saved.response_id };
+  if (!receipt.topicSlug) return { receipt };
+  const { rows: [latestProgress] } = await client.query(
+    `SELECT r.id::text AS "responseId", COALESCE(p.current_bloom_level, 1) AS "currentBloom",
+       COALESCE(p.current_streak, 0) AS streak, COALESCE(p.mastery_score, 0) AS mastery,
+       COALESCE(p.level_correct_count, 0) AS level_correct_count
+     FROM responses r
+     LEFT JOIN user_topic_progress p ON p.user_id = r.user_id AND p.topic_slug = $3
+     WHERE r.user_id = $1 AND r.id > $2 AND r.submission_result ->> 'topicSlug' = $3
+     ORDER BY r.id DESC LIMIT 1`,
+    [userId, saved.response_id, receipt.topicSlug]
+  );
+  return { receipt, latestProgress };
+}
+
 exports.submitAnswer = catchAsync(async (req, res) => {
   if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
     throw new AppError('A submission object is required', 400);
@@ -137,7 +153,7 @@ exports.submitAnswer = catchAsync(async (req, res) => {
     // Serialize all progress and reward changes for this student, including first-time rows.
     await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
     const prior = await client.query(
-      'SELECT question_id, session_id, submission_scope, submission_input, submission_result FROM responses WHERE user_id = $1 AND submission_id = ANY($2::uuid[]) ORDER BY id LIMIT 1',
+      'SELECT id::text AS response_id, question_id, session_id, submission_scope, submission_input, submission_result FROM responses WHERE user_id = $1 AND submission_id = ANY($2::uuid[]) ORDER BY responses.id LIMIT 1',
       [userId, receiptIds]
     );
     if (prior.rows.length) {
@@ -146,20 +162,20 @@ exports.submitAnswer = catchAsync(async (req, res) => {
       if ((saved.session_id ?? null) !== session || !scopeMatches || saved.question_id !== id || !sameSubmittedAnswer(saved.submission_input, userAnswer)) {
         throw new AppError('Submission ID already used for a different answer', 409);
       }
-      return saved.submission_result;
+      return replayReceipt(client, userId, saved);
     }
     if (legacy && isChoiceList(userAnswer) && userAnswer.length > 1) {
       // Installed clients derive the receipt ID from the original answer order.
       // Recognize old receipts without coalescing modern UUIDs or other sessions.
       const candidates = await client.query(
-        `SELECT submission_id, submission_input, submission_result FROM responses
+        `SELECT id::text AS response_id, submission_id, submission_input, submission_result FROM responses
          WHERE user_id = $1 AND question_id = $2 AND session_id IS NOT DISTINCT FROM $3::int
            AND submission_input @> $4::jsonb AND submission_input <@ $4::jsonb`,
         [userId, id, session, JSON.stringify(userAnswer)]
       );
       const saved = candidates.rows.find(row => sameSubmittedAnswer(row.submission_input, userAnswer) &&
         scopes.some(scope => row.submission_id === legacySubmissionId(userId, scope, id, row.submission_input)));
-      if (saved) return saved.submission_result;
+      if (saved) return replayReceipt(client, userId, saved);
     }
     if (session !== null) {
       const owned = await client.query('SELECT id FROM quiz_sessions WHERE id = $1 AND user_id = $2', [session, userId]);
@@ -179,7 +195,7 @@ exports.submitAnswer = catchAsync(async (req, res) => {
     const answered = await client.query(
       `INSERT INTO responses (user_id, session_id, question_id, user_answer, is_correct, response_time_ms,
           quality, selection_reason, submission_id, submission_input, submission_scope)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id::text AS id`,
       [userId, session, id, JSON.stringify(grade?.displayAnswer ?? userAnswer), isCorrect, elapsed,
         measuredQuality, selectionReason, submissionId, JSON.stringify(userAnswer), offlineScope]
     );
@@ -200,6 +216,7 @@ exports.submitAnswer = catchAsync(async (req, res) => {
       }
     }
     const receipt = {
+      responseId: answered.rows[0].id,
       submissionId, topicSlug: question.topic_slug, isCorrect, correctAnswer, explanation: question.explanation_en, explanation_hu: question.explanation_hu,
       coinsEarned, masteryScore: adaptive.mastery_score, mastery: adaptive.mastery_score, coverage: adaptive.mastery_score,
       streak: adaptive.streak, currentBloom: adaptive.currentBloomLevel ?? question.bloom_level ?? 1,
@@ -213,9 +230,13 @@ exports.submitAnswer = catchAsync(async (req, res) => {
     );
     await client.query('INSERT INTO user_activity (user_id, action, metadata) VALUES ($1,$2,$3)',
       [userId, 'quiz_answer', JSON.stringify({ questionId: id, topicSlug: question.topic_slug, isCorrect, responseTimeMs: elapsed })]);
-    return receipt;
+    return { receipt };
   });
-  res.json(result);
+  if (result.latestProgress) {
+    res.set('X-ArborMed-Progress-Superseded', '1');
+    return res.json({ ...result.receipt, latestProgress: result.latestProgress });
+  }
+  res.json(result.receipt);
 });
 
 exports.getTopics = require('./topicController').getTopics;

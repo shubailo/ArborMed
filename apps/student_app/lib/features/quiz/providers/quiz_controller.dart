@@ -97,15 +97,28 @@ class QuizController extends ChangeNotifier {
     if (!_disposed && _apiService.userId == _userId) await _startSession();
   }
 
-  Future<void> _loadLocalProgress() async {
+  Future<void> _loadLocalProgress({String? topic, String? afterResponseId}) async {
+    final targetTopic = topic ?? systemSlug;
+    final revision = _progressRevision;
+    final question = _state.currentQuestion;
     try {
-      final existing = await (_db.select(_db.topicProgress)
-            ..where((t) =>
-                t.userId.equals(_userId) &
-                t.topicSlug.equals(systemSlug)))
-          .getSingleOrNull();
+      final existing = await _db.withSubmissionAccess(() async {
+        if (afterResponseId != null) {
+          // A superseded acknowledgement can create a row for counts alone.
+          final version = await _db.readTopicProgressVersion(_userId, targetTopic);
+          if (version == null || BigInt.parse(version) <= BigInt.parse(afterResponseId)) {
+            return null;
+          }
+        }
+        return (_db.select(_db.topicProgress)
+              ..where((t) => t.userId.equals(_userId) & t.topicSlug.equals(targetTopic)))
+            .getSingleOrNull();
+      });
 
-      if (!_disposed && _apiService.userId == _userId && existing != null) {
+      if (!_disposed && _apiService.userId == _userId && existing != null &&
+          _visibleSubmission == null && _progressRevision == revision &&
+          identical(_state.currentQuestion, question) &&
+          (_progressTopic ?? systemSlug) == targetTopic) {
         final progress = (existing.levelCorrectCount / 20.0).clamp(0.0, 1.0);
         _state = _state.copyWith(levelProgress: progress, currentBloomLevel: existing.currentBloomLevel);
         notifyListeners();
@@ -273,9 +286,10 @@ class QuizController extends ChangeNotifier {
     };
     _state = _state.copyWith(isSubmitting: true, error: null);
     notifyListeners();
+    final topic = question['topic_slug']?.toString() ?? systemSlug;
     late final String id;
     try {
-      id = await _queue.enqueue(_userId, question['topic_slug']?.toString() ?? systemSlug, payload);
+      id = await _queue.enqueue(_userId, topic, payload);
     } catch (error) {
       if (_disposed || _apiService.userId != _userId || !identical(question, _state.currentQuestion)) return;
       _stopwatch.start();
@@ -308,7 +322,7 @@ class QuizController extends ChangeNotifier {
     await _queue.flush();
     if (!_disposed && _unobservedReceipts.contains(id)) {
       try {
-        final stored = await _queue.readReceipt(_userId, id);
+        final stored = await _queue.readReceipt(_userId, id, fallbackTopic: topic);
         if (stored != null && _unobservedReceipts.contains(id) &&
             (_visibleSubmission == id ||
                 (_visibleSubmission == null && _progressRevision == revision))) {
@@ -329,9 +343,17 @@ class QuizController extends ChangeNotifier {
     if (_disposed || _apiService.userId != _userId) return;
     _unobservedReceipts.remove(receipt['submissionId']);
     if (!receipt.containsKey('error')) _selection?.invalidate();
+    final applyProgress = receipt['progressApplied'] != false;
+    final responseId = receipt['responseId'] as String? ?? '0';
     if (receipt['submissionId'] != _visibleSubmission) {
       if (_visibleSubmission == null && _progressTopic != null &&
           receipt['topicSlug'] == _progressTopic && !receipt.containsKey('error')) {
+        if (!applyProgress) {
+          unawaited(_loadLocalProgress(
+            topic: _progressTopic, afterResponseId: responseId,
+          ));
+          return;
+        }
         _progressRevision++;
         _state = _state.copyWith(
           levelProgress: (receipt['streakProgress'] as num?)?.toDouble(),
@@ -363,17 +385,28 @@ class QuizController extends ChangeNotifier {
       isCorrect: receipt['isCorrect'] as bool,
       correctAnswer: receipt['correctAnswer'],
       explanation: _getExplanation(receipt),
-      levelProgress: (receipt['streakProgress'] as num?)?.toDouble(),
-      currentBloomLevel: (receipt['currentBloom'] as num?)?.toInt(),
-      newLevel: (receipt['newLevel'] as num?)?.toInt(),
-      levelDirection: receipt['levelDirection']?.toString() ?? 'NONE',
+      levelProgress: applyProgress
+          ? (receipt['streakProgress'] as num?)?.toDouble()
+          : _progressBeforeAnswer,
+      currentBloomLevel:
+          applyProgress ? (receipt['currentBloom'] as num?)?.toInt() : null,
+      newLevel: applyProgress ? (receipt['newLevel'] as num?)?.toInt() : null,
+      levelDirection: applyProgress
+          ? receipt['levelDirection']?.toString() ?? 'NONE'
+          : 'NONE',
     );
     final coins = (receipt['coinsEarned'] as num?)?.toInt() ?? 0;
     if (coins > 0) _effectController.add(QuizEffect(QuizEffectType.coins, coins));
-    if (receipt['event'] == 'PROMOTION' || receipt['event'] == 'LEVEL_UNLOCKED') {
+    if (applyProgress &&
+        (receipt['event'] == 'PROMOTION' || receipt['event'] == 'LEVEL_UNLOCKED')) {
       _effectController.add(QuizEffect(QuizEffectType.confetti));
     }
     notifyListeners();
+    if (!applyProgress) {
+      unawaited(_loadLocalProgress(
+        topic: _progressTopic, afterResponseId: responseId,
+      ));
+    }
   }
 
   String _getExplanation(Map<String, dynamic> data) {

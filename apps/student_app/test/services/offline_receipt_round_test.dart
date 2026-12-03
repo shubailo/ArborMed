@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:arbor_med/core/api_exceptions.dart';
 import 'package:arbor_med/database/database.dart';
 import 'package:arbor_med/features/quiz/providers/submission_queue.dart';
@@ -138,7 +139,12 @@ void main() {
     });
     final drains = Future.wait([queue.flush(), second.flush()]);
     await bothSending.future.timeout(const Duration(seconds: 5));
-    final receipt = {'submissionId': id, 'isCorrect': true, 'topicSlug': 'ekg'};
+    final receipt = {
+      'submissionId': id,
+      'responseId': '9007199254740993',
+      'isCorrect': true,
+      'topicSlug': 'ekg',
+    };
     reply.complete(receipt);
     await drains;
     expect((await db.select(db.topicProgress).getSingle()).totalAnswered, 1);
@@ -147,6 +153,68 @@ void main() {
     expect(await queue.readReceipt(2, id), isNull);
     await second.flush();
     expect(requests, 2);
+  });
+
+  test('an upgraded cache counts a delayed answer and keeps the newer progress on reopen', () async {
+    final dir = await Directory.systemTemp.createTemp('arbormed-progress-');
+    final file = File('${dir.path}/progress.sqlite');
+    addTearDown(() => dir.delete(recursive: true));
+
+    final old = AppDatabase.forTesting(NativeDatabase(file));
+    try {
+      await old.customStatement(
+        'INSERT INTO submission_receipts (submission_id,user_id,payload) VALUES (?,?,?)',
+        ['legacy', 1, '{"submissionId":"legacy","isCorrect":true,"topicSlug":"ekg","currentBloom":1}'],
+      );
+      await old.customStatement('DROP TABLE topic_progress_versions');
+      await old.customStatement('PRAGMA user_version=7');
+    } finally {
+      await old.close();
+    }
+
+    final upgraded = AppDatabase.forTesting(NativeDatabase(file));
+    final firstTab = SubmissionQueue(upgraded, api);
+    final secondTab = SubmissionQueue(upgraded, api);
+    try {
+      final a = await firstTab.enqueue(1, 'ekg', {'questionId': 10});
+      final b = await firstTab.enqueue(1, 'ekg', {'questionId': 11});
+      var replay = false;
+      when(api.post(any, any)).thenAnswer((call) async {
+        final id = call.positionalArguments[1]['submissionId'];
+        if (id == a && !replay) throw const InvalidApiResponseException('Invalid fixture receipt');
+        return {
+          'submissionId': id,
+          'responseId': id == a ? '9007199254740993' : '9007199254740994',
+          'topicSlug': 'ekg',
+          'isCorrect': true,
+          'currentBloom': id == a ? 1 : 2,
+          'streak': id == a ? 4 : 5,
+          'mastery': id == a ? 6 : 7,
+          'level_correct_count': id == a ? 8 : 9,
+        };
+      });
+      await firstTab.flush();
+      expect(await secondTab.readReceipt(1, a), isNull);
+      expect(await secondTab.readReceipt(1, b), containsPair('responseId', '9007199254740994'));
+      replay = true;
+      await Future.wait([firstTab.flush(), secondTab.flush()]);
+      expect(await secondTab.readReceipt(1, a), containsPair('progressApplied', false));
+    } finally {
+      await Future.wait([firstTab.dispose(), secondTab.dispose()]);
+      await upgraded.close();
+    }
+
+    final reopened = AppDatabase.forTesting(NativeDatabase(file));
+    final reopenedQueue = SubmissionQueue(reopened, api);
+    try {
+      final p = await reopened.select(reopened.topicProgress).getSingle();
+      expect([p.totalAnswered, p.correctAnswered, p.currentBloomLevel, p.currentStreak,
+          p.masteryScore, p.levelCorrectCount], [2, 2, 2, 5, 7, 9]);
+      expect(await reopenedQueue.readReceipt(1, 'legacy'), containsPair('progressApplied', false));
+    } finally {
+      await reopenedQueue.dispose();
+      await reopened.close();
+    }
   });
 
   test('concurrent flush calls make one attempt during a network outage', () async {

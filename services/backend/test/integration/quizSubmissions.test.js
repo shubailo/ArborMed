@@ -76,10 +76,11 @@ integration('PostgreSQL quiz receipts and rewards', () => {
 
   const attempt = (questionId = 7) => ({ submissionId: randomUUID(), sessionId: 10, questionId,
     userAnswer: 'Piros', responseTimeMs: 2000 });
-  const submit = async (body, userId = 1) => {
+  const submit = async (body, userId = 1, set = () => {}) => {
     let result, failure;
     await submitAnswer({ body, user: { id: userId } }, {
       json: receipt => { result = JSON.parse(JSON.stringify(receipt)); },
+      set,
     }, err => { failure = err; });
     if (failure) throw failure;
     return result;
@@ -87,7 +88,7 @@ integration('PostgreSQL quiz receipts and rewards', () => {
   const counts = async () => (await pool.query(`
     SELECT coins, (SELECT count(*)::int FROM responses) AS answers,
       (SELECT count(*)::int FROM user_activity) AS activity,
-      COALESCE((SELECT total_answered FROM user_topic_progress WHERE user_id=1),0) AS progress
+      COALESCE((SELECT SUM(total_answered)::int FROM user_topic_progress WHERE user_id=1),0) AS progress
     FROM users WHERE id=1`)).rows[0];
 
   test('a rejected quest credit leaves no claim; concurrent retries return one credit and one replay', async () => {
@@ -129,7 +130,8 @@ integration('PostgreSQL quiz receipts and rewards', () => {
       submit(first), submit(first), submit(attempt()), submit(attempt(8)),
     ]);
     expect(connections.size).toBeGreaterThan(1);
-    expect(replay).toEqual(a);
+    expect(replay).toMatchObject(a);
+    expect(a.responseId).toMatch(/^[1-9][0-9]*$/);
     expect(a.isCorrect).toBe(true);
     expect(a.coinsEarned + b.coinsEarned).toBe(1);
     expect(await counts()).toEqual({ coins: 2, answers: 3, activity: 3, progress: 3 });
@@ -155,14 +157,36 @@ integration('PostgreSQL quiz receipts and rewards', () => {
     expect(await counts()).toEqual({coins: 1, answers: 1, activity: 1, progress: 1});
   });
 
+  test('a superseded replay preserves its grade and reports current progress for its own topic and user', async () => {
+    await addSubject();
+    const body = attempt();
+    const first = await submit(body);
+    const newest = await submit({...attempt(8), userAnswer: 'Kék'});
+    await submit({...attempt(101), userAnswer: 'Red'});
+    await submit({...attempt(), sessionId: null}, 2);
+    const before = await counts();
+    const headers = jest.fn();
+    expect(await submit(body, 1, headers)).toEqual({
+      ...first,
+      latestProgress: {
+        responseId: newest.responseId, currentBloom: newest.currentBloom,
+        streak: newest.streak, mastery: newest.mastery, level_correct_count: newest.level_correct_count,
+      },
+    });
+    expect(headers).toHaveBeenCalledWith('X-ArborMed-Progress-Superseded', '1');
+    expect(await counts()).toEqual(before);
+  });
+
   test('new receipts require an owner and historical receipts without scope still replay', async () => {
     const payload = {...attempt(), sessionId: 'local_old'};
     await expect(pool.query('INSERT INTO responses (submission_id) VALUES ($1)', [payload.submissionId]))
       .rejects.toMatchObject({code: '23514', constraint: 'responses_submission_owner'});
     await pool.query('INSERT INTO responses (question_id) VALUES ($1)', [payload.questionId]);
     const sql = 'INSERT INTO responses (user_id, question_id, submission_id, submission_input, submission_result) VALUES (1, $1, $2, $3, $4)';
-    await pool.query(sql, [payload.questionId, payload.submissionId, JSON.stringify(payload.userAnswer), {isCorrect: true}]);
-    await expect(submit(payload)).resolves.toEqual({isCorrect: true});
+    const saved = await pool.query(`${sql} RETURNING id::text AS id`, [
+      payload.questionId, payload.submissionId, JSON.stringify(payload.userAnswer), {isCorrect: true},
+    ]);
+    await expect(submit(payload)).resolves.toEqual({isCorrect: true, responseId: saved.rows[0].id});
     await expect(submit(payload, 2)).resolves.toMatchObject({isCorrect: true});
     expect(await counts()).toEqual({coins: 0, answers: 3, activity: 1, progress: 0});
   });

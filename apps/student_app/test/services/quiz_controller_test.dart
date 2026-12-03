@@ -255,6 +255,117 @@ void main() {
       expect(effects.where((effect) => effect.type == QuizEffectType.coins), isEmpty);
     });
 
+    test('a delayed older receipt leaves the visible Bloom level at the newer answer', () async {
+      when(mockApiService.get(any)).thenAnswer((_) async => {
+        'id': 8, 'topic_slug': 'renal', 'correct_answer': 'A',
+      });
+      var replay = false;
+      when(mockApiService.post('/quiz/answer', any)).thenAnswer((call) async {
+        final payload = call.positionalArguments[1] as Map<String, dynamic>;
+        final first = payload['questionId'] == 7;
+        if (first && !replay) {
+          throw const InvalidApiResponseException('Unusable first receipt');
+        }
+        return {
+          'submissionId': payload['submissionId'],
+          'responseId': first ? '9007199254740993' : '9007199254740994',
+          'topicSlug': 'renal',
+          'isCorrect': true,
+          'currentBloom': first ? 1 : 2,
+          'level_correct_count': first ? 1 : 9,
+          'streakProgress': first ? 0.05 : 0.45,
+        };
+      });
+      controller = buildController(initialData: {
+        'id': 7, 'topic_slug': 'renal', 'correct_answer': 'A',
+      });
+      controller.selectAnswer('A');
+      await controller.submitAnswer();
+      await controller.loadNextQuestion();
+      controller.selectAnswer('A');
+      await controller.submitAnswer();
+      expect(controller.state.currentBloomLevel, 2);
+      expect(controller.state.levelProgress, 0.45);
+
+      replay = true;
+      await queue.flush();
+      expect(controller.state.currentQuestion?['id'], 8);
+      expect(controller.state.currentBloomLevel, 2);
+      expect(controller.state.levelProgress, 0.45);
+      expect((await database.select(database.topicProgress).getSingle()).totalAnswered, 2);
+    });
+
+    test('a replay superseded on the server keeps the progress shown on a fresh browser', () async {
+      when(mockApiService.post('/quiz/answer', any)).thenAnswer((call) async => {
+        'submissionId': call.positionalArguments[1]['submissionId'],
+        'responseId': '12',
+        'topicSlug': 'renal',
+        'isCorrect': true,
+        'currentBloom': 1,
+        'level_correct_count': 1,
+        'streakProgress': 0.05,
+        'progressSuperseded': true,
+      });
+      controller = buildController(initialData: {
+        'id': 7, 'topic_slug': 'renal', 'correct_answer': 'A',
+        'currentBloom': 3, 'streakProgress': 0.45,
+      });
+
+      controller.selectAnswer('A');
+      await controller.submitAnswer();
+      final local = await database.select(database.topicProgress).getSingle();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(local.totalAnswered, 1);
+      expect(controller.state.isCorrect, true);
+      expect(controller.state.currentBloomLevel, 3);
+      expect(controller.state.levelProgress, 0.45);
+    });
+
+    test('a replay carries the current progress from another device while keeping its own grade', () async {
+      when(mockApiService.post('/quiz/answer', any)).thenAnswer((call) async {
+        final payload = call.positionalArguments[1] as Map<String, dynamic>;
+        if (payload['questionId'] == 8) {
+          return {
+            'submissionId': payload['submissionId'], 'topicSlug': 'renal',
+            'responseId': '9007199254740994', 'isCorrect': false,
+            'currentBloom': 2, 'level_correct_count': 4,
+          };
+        }
+        return {
+          'submissionId': payload['submissionId'], 'topicSlug': 'renal',
+          'responseId': '9007199254740993', 'isCorrect': true, 'correctAnswer': 'A',
+          'currentBloom': 1, 'level_correct_count': 1, 'progressSuperseded': true,
+          'latestProgress': {
+            'responseId': '9007199254740995', 'currentBloom': 3,
+            'streak': 5, 'mastery': 69, 'level_correct_count': 9,
+          },
+        };
+      });
+      await queue.enqueue(1, 'renal', {'questionId': 8});
+      await queue.flush();
+      controller = buildController(initialData: {
+        'id': 7, 'topic_slug': 'renal', 'correct_answer': 'A',
+        'currentBloom': 3, 'streakProgress': 0.45,
+      });
+
+      controller.selectAnswer('A');
+      await controller.submitAnswer();
+      final local = await database.select(database.topicProgress).getSingle();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(local.totalAnswered, 2);
+      expect(local.correctAnswered, 1);
+      expect(local.currentBloomLevel, 3);
+      expect(local.currentStreak, 5);
+      expect(local.masteryScore, 69);
+      expect(await database.readTopicProgressVersion(1, 'renal'), '9007199254740995');
+      expect(controller.state.isCorrect, true);
+      expect(controller.state.correctAnswer, 'A');
+      expect(controller.state.currentBloomLevel, 3);
+      expect(controller.state.levelProgress, 0.45);
+    });
+
     test('a definitive rejection withdraws the local grade and a new question can be opened', () async {
       when(mockApiService.get(any)).thenAnswer((_) async => {'id': 8});
       when(mockApiService.post('/quiz/answer', any)).thenThrow(const NotFoundException());

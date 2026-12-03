@@ -8,7 +8,7 @@ const db = require('../../src/config/db');
 const { app } = require('../../server');
 
 describe('admin image upload, browser display and deletion', () => {
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yDp8AAAAASUVORK5CYII=', 'base64');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
     const origin = 'https://arbor-med.netlify.app';
     let server, base, headers;
     const env = ['NODE_ENV','SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','SUPABASE_UPLOAD_BUCKET','JWT_SECRET'];

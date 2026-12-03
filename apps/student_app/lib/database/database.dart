@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import '../services/session_lock_stub.dart'
+    if (dart.library.js_interop) '../services/session_lock_web.dart';
 import 'connection/connection.dart' as conn;
 import 'connection/browser_storage.dart';
 
@@ -105,6 +107,19 @@ class AppDatabase extends _$AppDatabase {
 
   AppDatabase.forTesting(super.e);
 
+  // Keep the quiz SQL operations from competing for the underlying OPFS file
+  // handle in different browser workers. Callers perform network I/O outside.
+  Future<T> withSubmissionAccess<T>(Future<T> Function() action) =>
+      withBrowserLock('arbormed-quiz-storage', action);
+
+  Future<String?> readTopicProgressVersion(int userId, String topic) async {
+    final row = await customSelect(
+      'SELECT response_id FROM topic_progress_versions WHERE user_id = ? AND topic_slug = ?',
+      variables: [Variable.withInt(userId), Variable.withString(topic)],
+    ).getSingleOrNull();
+    return row?.read<String>('response_id');
+  }
+
   Future<void> ensureSubmissionStorage() async {
     final storage = connection;
     if (storage is BrowserStorageConnection) {
@@ -118,8 +133,12 @@ class AppDatabase extends _$AppDatabase {
     if (storage is BrowserStorageConnection) {
       await storage.ensureAdditiveSchema(
         this,
-        compatiblePreviousVersion: 6,
-        createMissingTables: _createSubmissionReceipts,
+        compatiblePreviousVersion: 7,
+        alsoCompatible: const {6},
+        createMissingTables: () async {
+          await _createSubmissionReceipts();
+          await _createTopicProgressVersions();
+        },
       );
     }
   }
@@ -129,7 +148,16 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase() => _instance;
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
+
+  Future<void> _createTopicProgressVersions() => customStatement('''
+    CREATE TABLE IF NOT EXISTS topic_progress_versions (
+      user_id INTEGER NOT NULL,
+      topic_slug TEXT NOT NULL,
+      response_id TEXT NOT NULL,
+      PRIMARY KEY (user_id, topic_slug)
+    )
+  ''');
 
   Future<void> _createSubmissionReceipts() => customStatement('''
     CREATE TABLE IF NOT EXISTS submission_receipts (
@@ -167,6 +195,7 @@ class AppDatabase extends _$AppDatabase {
         await m.createAll();
         await _createSubmissionQueue();
         await _createSubmissionReceipts();
+        await _createTopicProgressVersions();
         await _createAccountIndexes();
       }),
       onUpgrade: (m, from, to) => transaction(() async {
@@ -194,6 +223,7 @@ class AppDatabase extends _$AppDatabase {
         if (from < 4) await _createSubmissionQueue();
         if (from < 5) await _createAccountIndexes();
         if (from < 7) await _createSubmissionReceipts();
+        if (from < 8) await _createTopicProgressVersions();
         if (from >= 2 && from < 6) {
           await m.addColumn(userItems, userItems.usesGrid);
         }
@@ -211,26 +241,28 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// Clears only the outgoing account's cache. Its pending submissions remain available on return.
-  Future<void> clearUserCacheFor(int userId) async {
+  Future<void> clearUserCacheFor(int userId) => withSubmissionAccess(() async {
     await _ensureBrowserReceiptSchema();
     await batch((batch) {
         batch.customStatement('DELETE FROM submission_receipts WHERE user_id = ?', [userId]);
+        batch.customStatement('DELETE FROM topic_progress_versions WHERE user_id = ?', [userId]);
         batch.deleteWhere(topicProgress, (row) => row.userId.equals(userId));
         batch.deleteWhere(questionProgress, (row) => row.userId.equals(userId));
         batch.deleteWhere(userItems, (row) => row.userId.equals(userId));
       });
-  }
+  });
 
   /// Clears cached progress and inventory for every account.
   /// Sign-out uses [clearUserCacheFor]. Both methods retain queued submissions.
-  Future<void> clearUserData() async {
+  Future<void> clearUserData() => withSubmissionAccess(() async {
     await _ensureBrowserReceiptSchema();
     await batch((batch) {
       batch.customStatement('DELETE FROM submission_receipts');
+      batch.customStatement('DELETE FROM topic_progress_versions');
       batch.deleteWhere(topicProgress, (row) => const Constant(true));
       batch.deleteWhere(questionProgress, (row) => const Constant(true));
       batch.deleteWhere(userItems, (row) => const Constant(true));
     });
     debugPrint("✅ Local database user data cleared.");
-  }
+  });
 }
