@@ -21,6 +21,8 @@ class ApiEndpoints {
   static const String quizQuestions = '$quizPrefix/questions';
   static const String quizSubmit = '$quizPrefix/submit';
   static const String quizNext = '$quizPrefix/next';
+  static String quizContinuation(String slug) =>
+      '$quizPrefix/continuation/${Uri.encodeComponent(slug)}';
   static const String quizTopics = '$quizPrefix/topics';
   static const String quizAdminTopics = '$quizPrefix/admin/topics';
   static const String quizAdminQuestions = '$quizPrefix/admin/questions';
@@ -78,6 +80,7 @@ class ApiEndpoints {
   // ECG
   static const String ecgCases = '$ecgPrefix/cases';
   static const String ecgDiagnoses = '$ecgPrefix/diagnoses';
+  static const String ecgContinuation = '$ecgPrefix/continuation';
 
   // Advanced Admin & Quiz Tools
   static const String quizAdminBulk = '$quizPrefix/admin/questions/bulk';

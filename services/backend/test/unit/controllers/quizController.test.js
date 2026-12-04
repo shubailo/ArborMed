@@ -54,10 +54,11 @@ describe('quizController Unit Tests', () => {
 
   it('skips an unusable legacy candidate and lets the engine select an overdue review', async () => {
     req.query = {topic: 'renal', bloomLevel: '1', exclude: '7'};
+    db.query.mockResolvedValue({ rows: [] });
     pedagogicalEngine.getChallenge.mockResolvedValueOnce({id: 8, options: ['A','B'], correct_answer: 'absent'})
       .mockResolvedValueOnce({id: 9, options: ['A','B'], correct_answer: 'B', selectionReason: 'SRS_REVIEW'});
     await quizController.getNextQuestion(req, res, next);
-    expect(pedagogicalEngine.getChallenge.mock.calls).toEqual([[42,'renal',[7]],[42,'renal',[7,8]]]);
+    expect(pedagogicalEngine.getChallenge.mock.calls).toEqual([[42,'renal',[7],null,null],[42,'renal',[7,8],null,null]]);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({id:9, selectionReason:'SRS_REVIEW'}));
   });
 
@@ -193,7 +194,7 @@ describe('quizController Unit Tests', () => {
         })
       );
       expect(economyService.processQuizCoinReward).not.toHaveBeenCalled();
-      expect(pedagogicalEngine.resolveResponse).toHaveBeenCalledWith(42, 'endocrinology', 14, false, 2, 2000, expect.anything());
+      expect(pedagogicalEngine.resolveResponse).toHaveBeenCalledWith(42, 'endocrinology', 14, false, 2, 2000, expect.anything(), null);
     });
 
     it('rejects malformed quality before opening a transaction', async () => {

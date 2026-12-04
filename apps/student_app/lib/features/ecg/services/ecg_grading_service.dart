@@ -92,23 +92,16 @@ class EcgGradingService {
     required ECGCase ecgCase,
     required Duration duration,
     required Set<String> interactedSections,
-    Map<String, dynamic>? fallbackMasterFindings,
   }) {
-    final Map<String, dynamic> caseFindings = _ensureMap(ecgCase.findings);
-    final Map<String, dynamic> standard = caseFindings.isNotEmpty
-        ? caseFindings
-        : _ensureMap(fallbackMasterFindings);
+    final standard = ecgCase.findings;
 
-    final bool isDxCorrect = submission.selectedDiagnosisId == ecgCase.diagnosisId;
+    final bool isDxCorrect =
+        submission.selectedDiagnosisId == ecgCase.diagnosisId;
 
-    bool secondaryDxCorrect = true;
-    if (ecgCase.secondaryDiagnosesIds.isNotEmpty) {
-      final expectedSet = ecgCase.secondaryDiagnosesIds.toSet();
-      final selectedSet = submission.selectedSecondaryDiagnoses.toSet();
-      secondaryDxCorrect =
-          expectedSet.difference(selectedSet).isEmpty &&
-          selectedSet.difference(expectedSet).isEmpty;
-    }
+    final expected = ecgCase.secondaryDiagnosesIds.toSet();
+    final selected = submission.selectedSecondaryDiagnoses.toSet();
+    final secondaryDxCorrect =
+        expected.length == selected.length && expected.containsAll(selected);
 
     final int interpretationCount = interactedSections.length;
     final bool isLazy = interpretationCount < 4;
@@ -139,36 +132,19 @@ class EcgGradingService {
       String key,
       String title,
       dynamic userVal,
-      dynamic standardVal,
-    ) {
-      bool correct = false;
-      if (key == 'rate') {
-        final u = int.tryParse(userVal?.toString() ?? '');
-        final s = int.tryParse(standardVal?.toString() ?? '');
-        final target = int.tryParse(_getNested(standard, 'rate', 'target')?.toString() ?? '');
-        final minRate = int.tryParse(_getNested(standard, 'rate', 'min')?.toString() ?? '');
-        final maxRate = int.tryParse(_getNested(standard, 'rate', 'max')?.toString() ?? '');
-
-        if (u != null) {
-          if (target != null && (u - target).abs() <= 5) {
-            correct = true;
-          } else if (minRate != null && maxRate != null && u >= (minRate - 5) && u <= (maxRate + 5)) {
-            correct = true;
-          } else if (s != null && (u - s).abs() <= 5) {
-            correct = true;
-          }
-        }
-      } else {
-        final uStr = (userVal?.toString() ?? '').toLowerCase().trim();
-        final sStr = (standardVal?.toString() ?? '').toLowerCase().trim();
-        correct = uStr.isNotEmpty && uStr == sStr;
-      }
+      dynamic standardVal, {
+      bool? isCorrect,
+    }) {
+      final user = userVal?.toString().trim() ?? '';
+      final reference = standardVal?.toString().trim() ?? '';
+      if (reference.isEmpty || user.isEmpty) return;
 
       reportData[key] = {
         'title': title,
-        'user': userVal?.toString() ?? 'N/A',
-        'standard': standardVal?.toString() ?? 'Normal',
-        'isCorrect': correct,
+        'user': user,
+        'standard': reference,
+        'isCorrect':
+            isCorrect ?? (user.toLowerCase() == reference.toLowerCase()),
       };
     }
 
@@ -176,30 +152,34 @@ class EcgGradingService {
       'rhythm',
       'Rhythm',
       submission.rhythmRegularity,
-      _getNested(standard, 'rhythm', 'regularity') ?? 'Regular',
+      _getNested(standard, 'rhythm', 'regularity'),
     );
+    final sinus = _getNested(standard, 'rhythm', 'sinus');
     addReportItem(
       'sinus',
       'Sinus Rhythm',
       submission.isSinus ? 'Yes' : 'No',
-      (_getNested(standard, 'rhythm', 'sinus') == false) ? 'No' : 'Yes',
+      sinus is bool ? (sinus ? 'Yes' : 'No') : null,
     );
     addReportItem(
       'conduction',
       'Conduction Ratio',
       submission.conductionRatio,
       _getNested(standard, 'rhythm', 'conduction_ratio') ??
-          _getNested(standard, 'rhythm', 'p_qrs_relation') ??
-          '1:1',
+          _getNested(standard, 'rhythm', 'p_qrs_relation'),
     );
-    addReportItem(
-      'rate',
-      'Heart Rate',
-      submission.rate,
-      _getNested(standard, 'rate', 'target')?.toString() ??
-          _getNested(standard, 'rate', 'max')?.toString() ??
-          '75',
-    );
+    final rate = int.tryParse(submission.rate);
+    final target = _number(_getNested(standard, 'rate', 'target'));
+    final minRate = _number(_getNested(standard, 'rate', 'min'));
+    final maxRate = _number(_getNested(standard, 'rate', 'max'));
+    if (minRate != null && maxRate != null && minRate <= maxRate) {
+      addReportItem('rate', 'Heart Rate', submission.rate, '$minRate–$maxRate',
+          isCorrect:
+              rate != null && rate >= minRate - 5 && rate <= maxRate + 5);
+    } else if ((target ?? maxRate) case final int referenceRate) {
+      addReportItem('rate', 'Heart Rate', submission.rate, referenceRate,
+          isCorrect: rate != null && (rate - referenceRate).abs() <= 5);
+    }
 
     addReportItem(
       'pr',
@@ -221,7 +201,6 @@ class EcgGradingService {
             _getNested(standard, 'conduction', 'qrs_duration'),
             0,
             120,
-            isQrs: true,
           ),
     );
     addReportItem(
@@ -240,78 +219,73 @@ class EcgGradingService {
       'av_block',
       'AV Block',
       submission.avBlock,
-      _getNested(standard, 'conduction', 'av_block') ?? 'None',
+      _getNested(standard, 'conduction', 'av_block'),
     );
     addReportItem(
       'sa_block',
       'SA Block',
       submission.saBlock,
       _getNested(standard, 'conduction', 'sa_block') ??
-          _getNested(standard, 'rhythm', 'sa_block') ??
-          'None',
+          _getNested(standard, 'rhythm', 'sa_block'),
     );
     addReportItem(
       'axis',
       'Heart Axis',
       submission.axis,
       _getNested(standard, 'axis', 'quadrant') ??
-          (standard['axis'] is String ? standard['axis'] : 'Normal'),
+          (standard['axis'] is String ? standard['axis'] : null),
     );
     addReportItem(
       'pmorph',
       'P-Wave',
       submission.pWaveMorph,
-      _getNested(standard, 'p_wave', 'morphology') ?? 'Normal',
+      _getNested(standard, 'p_wave', 'morphology'),
     );
     addReportItem(
       'atrial',
       'Atrial Enl.',
       submission.atrialEnlargement,
       _getNested(standard, 'p_wave', 'atrial_enlargement') ??
-          _getNested(standard, 'p_wave', 'enlargement') ??
-          'None',
+          _getNested(standard, 'p_wave', 'enlargement'),
     );
     addReportItem(
       'hypertrophy',
       'Hypertrophy',
       submission.hypertrophy,
       _getNested(standard, 'qrs_morph', 'hypertrophy') ??
-          _getNested(standard, 'qrs', 'hypertrophy') ??
-          'None',
+          _getNested(standard, 'qrs', 'hypertrophy'),
     );
     addReportItem(
       'bbb',
       'Bundle Branch',
       submission.bbb,
       _getNested(standard, 'qrs_morph', 'bbb') ??
-          _getNested(standard, 'qrs', 'bbb') ??
-          'None',
+          _getNested(standard, 'qrs', 'bbb'),
     );
     addReportItem(
       'qwaves',
       'Pathological Q-Waves',
       submission.qWaves,
       _getNested(standard, 'qrs_morph', 'q_waves') ??
-          _getNested(standard, 'qrs', 'q_waves') ??
-          'None',
+          _getNested(standard, 'qrs', 'q_waves'),
     );
     addReportItem(
       'st',
       'ST Segment',
       submission.ischemia,
-      _getNested(standard, 'st_t', 'ischemia') ?? 'None',
+      _getNested(standard, 'st_t', 'ischemia'),
     );
     addReportItem(
       'twave',
       'T-Wave',
       submission.tWave,
-      _getNested(standard, 'st_t', 't_wave') ?? 'Normal',
+      _getNested(standard, 'st_t', 't_wave'),
     );
     addReportItem(
       'urgency',
       'Clinical Urgency',
       submission.urgency,
-      _getNested(standard, 'management', 'urgency') ?? 'Routine',
+      _getNested(standard, 'management', 'urgency'),
     );
 
     return EcgGradingResult(
@@ -332,24 +306,13 @@ class EcgGradingService {
     return null;
   }
 
-  static String _mapMsToCategory(
-    dynamic val,
-    int min,
-    int max, {
-    bool isQrs = false,
-  }) {
-    if (val == null) return 'Normal';
-    final n = int.tryParse(val.toString()) ?? 0;
-    if (n == 0) return 'Normal';
+  static int? _number(Object? value) => int.tryParse(value?.toString() ?? '');
+
+  static String? _mapMsToCategory(Object? value, int min, int max) {
+    final n = _number(value);
+    if (n == null || n <= 0) return null;
     if (n > max) return 'Prolonged';
     if (min > 0 && n < min) return 'Short';
     return 'Normal';
   }
-
-  static Map<String, dynamic> _ensureMap(dynamic data) {
-    if (data is Map<String, dynamic>) return data;
-    if (data is Map) return Map<String, dynamic>.from(data);
-    return {};
-  }
 }
-

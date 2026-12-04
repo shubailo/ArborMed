@@ -4,6 +4,7 @@ import 'package:arbor_med/features/analytics/models/ecg_diagnosis.dart';
 import '../../../services/admin_question_provider.dart';
 import '../../../theme/cozy_theme.dart';
 import '../providers/ecg_wizard_state.dart';
+import 'ecg_labels.dart';
 
 class DiagnosisManagementPage extends StatelessWidget {
   final int? selectedDiagnosisId;
@@ -56,20 +57,6 @@ class DiagnosisManagementPage extends StatelessWidget {
     );
   }
 
-  String _translateDropdownOption(String label, String value, bool isHu) {
-    if (!isHu) return value;
-    switch (value) {
-      case 'Routine':
-        return 'Rutin';
-      case 'Urgent':
-        return 'Sürgős';
-      case 'Emergency':
-        return 'Azonnali / Életveszélyes';
-      default:
-        return value;
-    }
-  }
-
   Widget _buildDropdown(
     BuildContext context,
     String label,
@@ -98,7 +85,7 @@ class DiagnosisManagementPage extends StatelessWidget {
                 (r) => DropdownMenuItem(
                   value: r,
                   child: Text(
-                    _translateDropdownOption(label, r, isHu),
+                    ecgOptionLabel(r, isHu),
                     style: const TextStyle(fontSize: 14),
                     overflow: TextOverflow.ellipsis,
                   ),

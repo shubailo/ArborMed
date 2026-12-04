@@ -18,13 +18,14 @@ class AdminQuestionProvider with ChangeNotifier {
 
   ApiService get apiService => authProvider.apiService;
 
-  (int?, String?)? _account;
+  (int?, String?, int)? _account;
   int _generation = 0;
   (int, int) get actionSession => (authProvider.sessionRevision, _generation);
 
   void updateAccount(int? id, String? role) {
-    if (_account == (id, role)) return;
-    _account = (id, role);
+    final account = (id, role, authProvider.sessionRevision);
+    if (_account == account) return;
+    _account = account;
     resetState();
   }
 

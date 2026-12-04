@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
@@ -5,32 +7,38 @@ import 'package:arbor_med/features/analytics/providers/stats_provider.dart';
 import 'smart_review_sheet.dart';
 import '../../analytics/models/study_metric.dart';
 import 'study_break_icon.dart';
+import '../../ecg/models/ecg_continuation.dart';
 import '../../ecg/screens/ecg_practice_screen.dart';
 import 'package:arbor_med/generated/l10n/app_localizations.dart';
 import 'package:arbor_med/theme/cozy_theme.dart';
 import 'package:arbor_med/services/audio_provider.dart';
+import '../models/quiz_learning_path.dart';
+import '../providers/submission_queue.dart';
 
 enum QuizMenuState { main, subjects, systems }
 
 class QuizMenuWidget extends StatelessWidget {
   final void Function(String name, String slug) onSystemSelected;
+  final void Function(String name, String slug, List<int> ids)? onReviewSelected;
   final VoidCallback? onClose;
   const QuizMenuWidget(
-      {super.key, required this.onSystemSelected, this.onClose});
+      {super.key, required this.onSystemSelected, this.onReviewSelected, this.onClose});
   @override
   Widget build(BuildContext context) {
     final revision = context.select((StatsProvider p) => p.sessionRevision);
     return _QuizMenu(
         key: ValueKey(revision),
         onSystemSelected: onSystemSelected,
+        onReviewSelected: onReviewSelected,
         session: revision);
   }
 }
 
 class _QuizMenu extends StatefulWidget {
   const _QuizMenu(
-      {super.key, required this.onSystemSelected, required this.session});
+      {super.key, required this.onSystemSelected, this.onReviewSelected, required this.session});
   final void Function(String, String) onSystemSelected;
+  final void Function(String, String, List<int>)? onReviewSelected;
   final int session;
   @override
   State<_QuizMenu> createState() => _QuizMenuState();
@@ -41,23 +49,88 @@ class _QuizMenuState extends State<_QuizMenu> {
   final _path = <SubjectMastery>[];
   bool _reviewOpen = false;
   bool _selected = false;
+  bool _recommendationsReady = false;
+  StreamSubscription<Map<String, dynamic>>? _quizReceipts;
+  Timer? _quizRefresh;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) context.read<StatsProvider>().fetchCurrentQuote();
+      if (!mounted) return;
+      final stats = context.read<StatsProvider>();
+      unawaited(stats.fetchCurrentQuote());
+      final recommendations = [stats.fetchEcgContinuation()];
+      if (widget.onReviewSelected != null) {
+        _quizReceipts = context.read<SubmissionQueue?>()?.receipts.listen((receipt) {
+          if (quizLearningPathFor(receipt['topicSlug'] as String?) == null ||
+              receipt.containsKey('error')) {
+            return;
+          }
+          _quizRefresh?.cancel();
+          _quizRefresh = Timer(const Duration(milliseconds: 250), () {
+            if (mounted && stats.sessionRevision == widget.session) {
+              for (final topic in quizLearningPathTopics) {
+                unawaited(stats.fetchQuizContinuation(topic));
+              }
+            }
+          });
+        });
+        recommendations.addAll(quizLearningPathTopics.map(stats.fetchQuizContinuation));
+      }
+      unawaited(Future.wait(recommendations).then((_) {
+        if (mounted && stats.sessionRevision == widget.session) {
+          setState(() => _recommendationsReady = true);
+        }
+      }));
     });
   }
 
-  void _select(String name, String slug) {
-    if (_selected ||
-        widget.session != context.read<StatsProvider>().sessionRevision ||
-        ModalRoute.of(context)?.isCurrent != true) {
-      return;
-    }
+  @override
+  void dispose() {
+    _quizRefresh?.cancel();
+    unawaited(_quizReceipts?.cancel());
+    super.dispose();
+  }
+
+  bool _canLaunch(StatsProvider stats) => !_selected &&
+      widget.session == stats.sessionRevision &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  Future<void> _openEcg({EcgContinuation? continuation, bool requireCase = false}) async {
+    final stats = context.read<StatsProvider>();
+    if (!_canLaunch(stats)) return;
+    final session = widget.session;
     _selected = true;
-    widget.onSystemSelected(name, slug);
+    try {
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ECGPracticeScreen(
+          initialContinuation: stats.sessionRevision == session ? continuation : null,
+          requireInitialCase: requireCase,
+        ),
+      ));
+      if (mounted && stats.sessionRevision == session) {
+        unawaited(stats.fetchEcgContinuation());
+        if (widget.onReviewSelected != null) {
+          for (final topic in quizLearningPathTopics) {
+            unawaited(stats.fetchQuizContinuation(topic));
+          }
+        }
+      }
+    } finally {
+      _selected = false;
+    }
+  }
+
+  void _select(String name, String slug, {List<int> questionIds = const []}) {
+    if (!_canLaunch(context.read<StatsProvider>())) return;
+    _selected = true;
+    final review = widget.onReviewSelected;
+    if (questionIds.isNotEmpty && review != null) {
+      review(name, slug, questionIds);
+    } else {
+      widget.onSystemSelected(name, slug);
+    }
     // Embedded menus may stay on screen after the callback.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _selected = false;
@@ -212,21 +285,24 @@ class _QuizMenuState extends State<_QuizMenu> {
       }
     }
     final reviewButton = _reviewButton();
-    final empty = rows.isEmpty && !subject.hasDirectQuestions;
+    final practiceTopic = subject.hasDirectQuestions ||
+        (quizLearningPathTopics.contains(subject.slug) &&
+            rows.any((row) => row['has_direct_questions'] == true));
+    final empty = rows.isEmpty && !practiceTopic;
     return ListView.builder(
         itemCount: 1 +
-            (subject.hasDirectQuestions ? 1 : 0) +
+            (practiceTopic ? 1 : 0) +
             (empty ? 1 : rows.length),
         itemBuilder: (context, index) {
           if (index == 0) return reviewButton;
-          if (subject.hasDirectQuestions && index == 1) {
+          if (practiceTopic && index == 1) {
             return ListTile(
                 title: Text(strings.quizPracticeSubject),
                 leading: const Icon(Icons.school),
                 onTap: () => _select(_title(subject), subject.slug));
           }
           if (empty) return Center(child: Text(strings.masteryNoSections));
-          final row = rows[index - 1 - (subject.hasDirectQuestions ? 1 : 0)];
+          final row = rows[index - 1 - (practiceTopic ? 1 : 0)];
           final slug = studyText(row['slug']);
           final name = [
             _hu ? studyText(row['name_hu']) : '',
@@ -277,12 +353,97 @@ class _QuizMenuState extends State<_QuizMenu> {
   }
 
   Widget _buildMainMenu() {
+    final (quizRecommendations, ecg, ecgStatus) = context.select((StatsProvider stats) => (
+      [for (final topic in quizLearningPathTopics)
+        (topic, stats.quizContinuation(topic), stats.quizContinuationState(topic))],
+      stats.ecgContinuation,
+      stats.ecgContinuationState,
+    ));
+    final strings = AppLocalizations.of(context)!;
+    final stats = context.read<StatsProvider>();
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 10.0),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           const SizedBox(height: 10), // Reduced from 20
+          _practiceChoices(strings),
+          _reviewButton(),
+          if (!_recommendationsReady)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(strings.quizCheckingRecommendation),
+              ),
+            )
+          else ...[
+            if (widget.onReviewSelected != null)
+              for (final (topic, quiz, quizStatus) in quizRecommendations)
+                if (quiz != null) ...[
+                  if (quiz.bloomProgress case final bloom?)
+                    _recommendationTile(
+                      icon: bloom.reviewQuestionIds.isEmpty ? Icons.school : Icons.replay,
+                      title: bloom.hasFoundation ? strings.quizBloomStartFoundation
+                          : bloom.reviewQuestionIds.isNotEmpty ? strings.quizBloomStartReview
+                          : strings.quizBloomResumeAssessment,
+                      subtitle: [strings.quizBloomCurrentLevel(bloom.currentLevel),
+                        if (bloom.pendingPromotion) strings.quizBloomHigherReady
+                        else if (bloom.hasFoundation) strings.quizBloomFoundationReason(bloom.name(_hu ? 'hu' : 'en'))
+                        else if (bloom.focusSlug != null) strings.quizBloomFoundationUnavailable
+                        else if (bloom.waitingForHigher) strings.quizBloomHigherUnavailable
+                        else if (bloom.exhausted) strings.quizBloomExhausted
+                        else bloom.name(_hu ? 'hu' : 'en'),
+                      ].join(' · '),
+                      onTap: () => _select(bloom.rootName(_hu ? 'hu' : 'en'),
+                          topic, questionIds: bloom.reviewQuestionIds),
+                    )
+                  else ...[
+                  if (quiz.ecgCaseId case final caseId?)
+                    _recommendationTile(
+                      icon: Icons.monitor_heart_outlined,
+                      title: strings.quizStartRelatedEcg,
+                      subtitle: strings.quizRelatedEcgReason(quiz.name(_hu ? 'hu' : 'en')),
+                      onTap: () => _openEcg(
+                        continuation: EcgContinuation(caseId: caseId, review: false),
+                        requireCase: true,
+                      ),
+                    ),
+                  _recommendationTile(
+                    icon: quiz.questionIds.isEmpty ? Icons.school : Icons.replay,
+                    title: quiz.questionIds.isEmpty
+                        ? strings.quizContinueTopicPractice
+                        : strings.quizRetryMissedQuestions,
+                    subtitle: quiz.name(_hu ? 'hu' : 'en'),
+                    onTap: () => _select(quiz.name(_hu ? 'hu' : 'en'),
+                        topic, questionIds: quiz.questionIds),
+                  ),
+                  ],
+                ] else if (quizStatus == ReviewLoadState.error || quizStatus == ReviewLoadState.loading)
+                  _recommendationTile(
+                    icon: Icons.refresh,
+                    title: quizStatus == ReviewLoadState.loading
+                        ? strings.quizCheckingRecommendation : strings.quizContinuationRetry,
+                    onTap: quizStatus == ReviewLoadState.error
+                        ? () => stats.fetchQuizContinuation(topic)
+                        : null,
+                  ),
+            if (ecg != null)
+              _recommendationTile(
+                icon: Icons.monitor_heart_outlined,
+                title: ecg.review ? strings.ecgRetryCase : strings.ecgStartNextCase,
+                subtitle: strings.quizECG,
+                onTap: () => _openEcg(continuation: ecg),
+              )
+            else if (ecgStatus == ReviewLoadState.error || ecgStatus == ReviewLoadState.loading)
+              _recommendationTile(
+                icon: Icons.refresh,
+                title: ecgStatus == ReviewLoadState.loading
+                    ? strings.quizCheckingRecommendation : strings.ecgContinuationRetry,
+                onTap: ecgStatus == ReviewLoadState.error ? stats.fetchEcgContinuation : null,
+              ),
+          ],
+          const SizedBox(height: 16),
           Consumer<StatsProvider>(
             builder: (context, stats, _) {
               final quote = stats.currentQuote;
@@ -388,59 +549,53 @@ class _QuizMenuState extends State<_QuizMenu> {
           ),
 
           const SizedBox(height: 24),
-
-          Row(
-            children: [
-              Expanded(
-                child: _buildGridOption(
-                  AppLocalizations.of(context)!.quizSubjects,
-                  Icons.library_books_rounded,
-                  true,
-                  () {
-                    final stats = context.read<StatsProvider>();
-                    if (!stats.isLoading) stats.fetchSummary();
-                    setState(() {
-                      _state = QuizMenuState.subjects;
-                    });
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _buildGridOption(
-                  AppLocalizations.of(context)!.quizECG,
-                  Icons.monitor_heart_rounded,
-                  true,
-                  () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const ECGPracticeScreen(),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _buildGridOption(
-                  Localizations.localeOf(context).languageCode == 'hu'
-                      ? "Esetek"
-                      : "Cases",
-                  Icons.assignment_rounded,
-                  false,
-                  () {},
-                ),
-              ), // Still disabled
-            ],
-          ),
-          _reviewButton(),
-          const SizedBox(height: 20), // Reduced from 30
-          const SizedBox(height: 10), // Reduced from 20
         ],
       ),
     );
   }
+
+  Widget _recommendationTile({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    VoidCallback? onTap,
+  }) => ListTile(
+        minTileHeight: 78,
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: subtitle == null ? null : Text(subtitle),
+        trailing: onTap == null ? null : const Icon(Icons.chevron_right),
+        onTap: onTap,
+      );
+
+  Widget _practiceChoices(AppLocalizations strings) => Row(
+        children: [
+          Expanded(
+            child: _buildGridOption(
+              strings.quizSubjects,
+              Icons.library_books_rounded,
+              true,
+              () {
+                final stats = context.read<StatsProvider>();
+                if (!stats.isLoading) stats.fetchSummary();
+                setState(() => _state = QuizMenuState.subjects);
+              },
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _buildGridOption(
+              strings.quizECG, Icons.monitor_heart_rounded, true, _openEcg,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _buildGridOption(
+              _hu ? 'Esetek' : 'Cases', Icons.assignment_rounded, false, () {},
+            ),
+          ),
+        ],
+      );
 
   Widget _buildGridOption(
     String title,

@@ -11,6 +11,7 @@ import 'package:arbor_med/core/api_endpoints.dart';
 import '../../../database/database.dart';
 import '../../../features/quiz/widgets/questions/question_renderer_registry.dart';
 import 'package:arbor_med/features/quiz/models/quiz_ui_state.dart';
+import '../models/quiz_learning_path.dart';
 
 class QuizController extends ChangeNotifier {
   final ApiService _apiService;
@@ -21,6 +22,12 @@ class QuizController extends ChangeNotifier {
   late final StreamSubscription<Map<String, dynamic>> _receiptSubscription;
   String? _visibleSubmission;
   final _unobservedReceipts = <String>{};
+  final _practiceAttempts = <String, QuizPracticeAttempt>{};
+  Iterable<QuizPracticeAttempt> get practiceAttempts => _practiceAttempts.values;
+  bool get tracksLearningPath => quizLearningPathFor(systemSlug) != null;
+  bool get isTargetedReview => _isReviewMode;
+  bool get usesConfirmedBloom => _bloomResponseId != null;
+  BigInt? _bloomResponseId;
   int _progressRevision = 0;
   double _progressBeforeAnswer = 0;
   String? _progressTopic;
@@ -42,6 +49,21 @@ class QuizController extends ChangeNotifier {
   final List<int>? _mistakeIds;
   final bool _isReviewMode;
   final String? languageCode;
+
+  Future<QuizContinuation?> readPracticeRecommendation() async {
+    if (_disposed || _apiService.userId != _userId) return null;
+    try {
+      final data = await _apiService
+          .get(ApiEndpoints.quizContinuation(quizLearningPathFor(systemSlug) ?? systemSlug))
+          .timeout(const Duration(seconds: 4));
+      if (_disposed || _apiService.userId != _userId) return null;
+      if (data == null) return null;
+      return QuizContinuation.fromJson(data as Map<String, dynamic>);
+    } catch (error) {
+      debugPrint('Quiz continuation unavailable: ${error.runtimeType}');
+      return null;
+    }
+  }
 
   QuizController({
     required ApiService apiService,
@@ -66,7 +88,8 @@ class QuizController extends ChangeNotifier {
     _selection = _isReviewMode ? null : cacheService.open(systemSlug, shown: first?['id'] as int?);
     _receiptSubscription = _queue.receipts.listen(_applyReceipt);
     if (first != null) {
-      _progressTopic = first['topic_slug']?.toString() ?? systemSlug;
+      _progressTopic = _topicForProgress(first);
+      _bloomResponseId = _questionProgressId(first);
       _stopwatch.start();
       _selection?.prefetch();
       _state = _state.copyWith(
@@ -103,10 +126,13 @@ class QuizController extends ChangeNotifier {
     final question = _state.currentQuestion;
     try {
       final existing = await _db.withSubmissionAccess(() async {
-        if (afterResponseId != null) {
+        if (afterResponseId != null || _bloomResponseId != null) {
           // A superseded acknowledgement can create a row for counts alone.
           final version = await _db.readTopicProgressVersion(_userId, targetTopic);
-          if (version == null || BigInt.parse(version) <= BigInt.parse(afterResponseId)) {
+          final stored = BigInt.tryParse(version ?? '');
+          if (stored == null ||
+              (afterResponseId != null && stored <= BigInt.parse(afterResponseId)) ||
+              (_bloomResponseId != null && stored < _bloomResponseId!)) {
             return null;
           }
         }
@@ -241,16 +267,20 @@ class QuizController extends ChangeNotifier {
   }
 
   void _setQuestion(Map<String, dynamic> q) {
-    final topic = q['topic_slug']?.toString() ?? systemSlug;
-    // Keep cached progress only when it belongs to this section.
-    final reported = (q['streakProgress'] as num?)?.toDouble().clamp(0.0, 1.0);
+    final topic = _topicForProgress(q);
     final cachedTopic = _progressTopic ?? systemSlug;
+    final responseId = _questionProgressId(q);
+    final stale = cachedTopic == topic && _bloomResponseId != null &&
+        responseId != null && responseId < _bloomResponseId!;
+    if (!stale) _bloomResponseId = responseId;
+    final reported = stale ? null : (q['streakProgress'] as num?)?.toDouble().clamp(0.0, 1.0);
+    final reportedBloom = stale ? null : (q['currentBloom'] as num?)?.toInt();
     final fallbackProgress = cachedTopic == topic ? _state.levelProgress : 0.0;
     final fallbackBloom = cachedTopic == topic ? _state.currentBloomLevel : 1;
     _progressTopic = topic;
     _state = _state.copyWith(
       currentQuestion: q,
-      currentBloomLevel: (q['currentBloom'] as num?)?.toInt() ?? fallbackBloom,
+      currentBloomLevel: reportedBloom ?? fallbackBloom,
       levelDirection: 'NONE',
       isLoading: false,
       userAnswer: null,
@@ -260,6 +290,13 @@ class QuizController extends ChangeNotifier {
     _stopwatch.start();
     notifyListeners();
   }
+
+  String _topicForProgress(Map<String, dynamic> question) =>
+      (question['progressTopicSlug'] ?? question['topic_slug'])?.toString() ?? systemSlug;
+
+  BigInt? _questionProgressId(Map<String, dynamic> question) =>
+      question['progressTopicSlug'] == null ? null
+          : BigInt.tryParse(question['progressResponseId']?.toString() ?? '') ?? BigInt.zero;
 
   void selectAnswer(dynamic answer) {
     if (!_state.canEditAnswer) return;
@@ -283,10 +320,12 @@ class QuizController extends ChangeNotifier {
       'userAnswer': answer,
       'responseTimeMs': _stopwatch.elapsedMilliseconds,
       'selectionReason': question['selectionReason'],
+      if (question['bloomAssessmentToken'] case final String token)
+        'bloomAssessmentToken': token,
     };
     _state = _state.copyWith(isSubmitting: true, error: null);
     notifyListeners();
-    final topic = question['topic_slug']?.toString() ?? systemSlug;
+    final topic = _topicForProgress(question);
     late final String id;
     try {
       id = await _queue.enqueue(_userId, topic, payload);
@@ -307,6 +346,13 @@ class QuizController extends ChangeNotifier {
     }
     final revision = _progressRevision;
     if (!_disposed && _apiService.userId == _userId && identical(question, _state.currentQuestion)) {
+      if (tracksLearningPath) {
+        _practiceAttempts[id] = (
+          question: question,
+          number: _state.questionIndex + 1,
+          result: QuizAttemptResult.pending,
+        );
+      }
       _progressBeforeAnswer = _state.levelProgress;
       _visibleSubmission = id;
       _unobservedReceipts.add(id);
@@ -314,7 +360,8 @@ class QuizController extends ChangeNotifier {
       _state = _state.copyWith(
         isAnswerChecked: true, isAwaitingReceipt: true, isCorrect: correct,
         correctAnswer: question['correct_answer'], explanation: _getExplanation(question),
-        levelProgress: correct ? (_state.levelProgress + 0.05).clamp(0.0, 1.0) : _state.levelProgress,
+        levelProgress: correct && !usesConfirmedBloom
+            ? (_state.levelProgress + 0.05).clamp(0.0, 1.0) : _state.levelProgress,
       );
       _effectController.add(QuizEffect(correct ? QuizEffectType.hapticSuccess : QuizEffectType.hapticError));
       notifyListeners();
@@ -323,10 +370,13 @@ class QuizController extends ChangeNotifier {
     if (!_disposed && _unobservedReceipts.contains(id)) {
       try {
         final stored = await _queue.readReceipt(_userId, id, fallbackTopic: topic);
-        if (stored != null && _unobservedReceipts.contains(id) &&
-            (_visibleSubmission == id ||
-                (_visibleSubmission == null && _progressRevision == revision))) {
-          _applyReceipt(stored);
+        if (stored != null && _unobservedReceipts.contains(id)) {
+          if (_visibleSubmission == id ||
+              (_visibleSubmission == null && _progressRevision == revision)) {
+            _applyReceipt(stored);
+          } else if (_recordPracticeResult(stored)) {
+            notifyListeners();
+          }
         }
       } catch (error) {
         debugPrint('Quiz receipt lookup failed: ${error.runtimeType}');
@@ -342,9 +392,13 @@ class QuizController extends ChangeNotifier {
   void _applyReceipt(Map<String, dynamic> receipt) {
     if (_disposed || _apiService.userId != _userId) return;
     _unobservedReceipts.remove(receipt['submissionId']);
+    final resultChanged = _recordPracticeResult(receipt);
     if (!receipt.containsKey('error')) _selection?.invalidate();
-    final applyProgress = receipt['progressApplied'] != false;
     final responseId = receipt['responseId'] as String? ?? '0';
+    final version = BigInt.tryParse(responseId) ?? BigInt.zero;
+    final belongsToProgressTopic = receipt['topicSlug'] == _progressTopic;
+    final applyProgress = receipt['progressApplied'] != false &&
+        (_bloomResponseId == null || (belongsToProgressTopic && version >= _bloomResponseId!));
     if (receipt['submissionId'] != _visibleSubmission) {
       if (_visibleSubmission == null && _progressTopic != null &&
           receipt['topicSlug'] == _progressTopic && !receipt.containsKey('error')) {
@@ -352,13 +406,17 @@ class QuizController extends ChangeNotifier {
           unawaited(_loadLocalProgress(
             topic: _progressTopic, afterResponseId: responseId,
           ));
+          if (resultChanged) notifyListeners();
           return;
         }
         _progressRevision++;
+        if (usesConfirmedBloom) _bloomResponseId = version;
         _state = _state.copyWith(
           levelProgress: (receipt['streakProgress'] as num?)?.toDouble(),
           currentBloomLevel: (receipt['currentBloom'] as num?)?.toInt(),
         );
+        notifyListeners();
+      } else if (resultChanged) {
         notifyListeners();
       }
       return;
@@ -379,6 +437,7 @@ class QuizController extends ChangeNotifier {
       return;
     }
     _progressRevision++;
+    if (applyProgress && usesConfirmedBloom) _bloomResponseId = version;
     _state = _state.copyWith(
       isSubmitting: false,
       isAwaitingReceipt: false,
@@ -387,7 +446,7 @@ class QuizController extends ChangeNotifier {
       explanation: _getExplanation(receipt),
       levelProgress: applyProgress
           ? (receipt['streakProgress'] as num?)?.toDouble()
-          : _progressBeforeAnswer,
+          : usesConfirmedBloom ? null : _progressBeforeAnswer,
       currentBloomLevel:
           applyProgress ? (receipt['currentBloom'] as num?)?.toInt() : null,
       newLevel: applyProgress ? (receipt['newLevel'] as num?)?.toInt() : null,
@@ -407,6 +466,27 @@ class QuizController extends ChangeNotifier {
         topic: _progressTopic, afterResponseId: responseId,
       ));
     }
+  }
+
+  bool _recordPracticeResult(Map<String, dynamic> receipt) {
+    if (_disposed || _apiService.userId != _userId) return false;
+    final id = receipt['submissionId'];
+    if (id is! String) return false;
+    final attempt = _practiceAttempts[id];
+    if (attempt == null || attempt.result != QuizAttemptResult.pending) {
+      return false;
+    }
+    final result = receipt.containsKey('error')
+        ? QuizAttemptResult.rejected
+        : receipt['isCorrect'] == true
+            ? QuizAttemptResult.correct
+            : QuizAttemptResult.incorrect;
+    _practiceAttempts[id] = (
+      question: attempt.question,
+      number: attempt.number,
+      result: result,
+    );
+    return true;
   }
 
   String _getExplanation(Map<String, dynamic> data) {

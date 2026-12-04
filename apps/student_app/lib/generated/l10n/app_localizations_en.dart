@@ -1007,7 +1007,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get adminEcgPatientHistory => '0. Patient History (Optional)';
 
   @override
-  String get adminEcgSignalmentHistory => 'Patient Signalment / History';
+  String get adminEcgSignalmentHistory => 'Shared patient history';
+
+  @override
+  String get adminEcgHistoryEn => 'Patient history in English';
+
+  @override
+  String get adminEcgHistoryHu => 'Patient history in Hungarian';
 
   @override
   String get adminEcgHistoryHint => 'e.g. 55M, chest pain for 2 hours...';
@@ -1894,4 +1900,232 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get quizReviewSessionEnded =>
       'This review belonged to your previous login.';
+
+  @override
+  String get quizFinishPractice => 'Finish and see results';
+
+  @override
+  String get quizPracticeResults => 'Practice results';
+
+  @override
+  String get quizLevelProgress => 'Level progress';
+
+  @override
+  String quizPracticeCorrect(int count) {
+    return '$count correct';
+  }
+
+  @override
+  String quizReviewPracticeCorrect(int count) {
+    return '$count correct on retry';
+  }
+
+  @override
+  String quizPracticeIncorrect(int count) {
+    return '$count incorrect';
+  }
+
+  @override
+  String quizPracticePending(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count answers are waiting to sync.',
+      one: 'One answer is waiting to sync.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String quizPracticeRejected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count answers could not be graded.',
+      one: 'One answer could not be graded.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get quizQuestionsToReview => 'Questions to revisit';
+
+  @override
+  String quizPracticeQuestionNumber(int number) {
+    return 'Question $number';
+  }
+
+  @override
+  String get quizRetryMissedQuestions => 'Retry missed questions';
+
+  @override
+  String get quizContinueTopicPractice => 'Keep practicing this topic';
+
+  @override
+  String quizBloomCurrentLevel(int level) {
+    return 'Current practice level: $level';
+  }
+
+  @override
+  String get quizBloomPromoted =>
+      'You earned 20 net points on different questions and moved up a level.';
+
+  @override
+  String get quizBloomDemoted =>
+      'You missed three assessment questions in a row and moved down a level.';
+
+  @override
+  String quizBloomFoundationReason(String subtopic) {
+    return 'Review the foundations of $subtopic based on the questions you missed.';
+  }
+
+  @override
+  String get quizBloomExhausted =>
+      'You’ve used all the assessment questions at this level. You can still review the material.';
+
+  @override
+  String get quizBloomHigherUnavailable =>
+      'You reached 20 points. The next level needs assessment questions before you can move up.';
+
+  @override
+  String get quizBloomHigherReady =>
+      'The next level is ready. Submit a review answer to continue with the 20 points you already earned.';
+
+  @override
+  String get quizBloomFoundationUnavailable =>
+      'Practice questions for this subtopic are still needed. You can review the available material for the topic.';
+
+  @override
+  String get quizBloomStartFoundation => 'Practice the foundations';
+
+  @override
+  String get quizBloomStartReview => 'Review this material';
+
+  @override
+  String get quizBloomResumeAssessment => 'Continue level practice';
+
+  @override
+  String get quizReturnToRoom => 'Back to room';
+
+  @override
+  String get ecgReviewCaseTitle => 'ECG case review';
+
+  @override
+  String get ecgReviewRecommended => 'Retry a case with a missed diagnosis.';
+
+  @override
+  String get ecgNextRecommended =>
+      'Apply what you learned in the next ECG case.';
+
+  @override
+  String get ecgRetryCase => 'Start recommended review';
+
+  @override
+  String get ecgStartNextCase => 'Start next case';
+
+  @override
+  String get ecgDiagnosisImproved =>
+      'You corrected the diagnosis on this attempt.';
+
+  @override
+  String ecgFindingsCorrect(int correct, int total) {
+    return '$correct of $total findings correct';
+  }
+
+  @override
+  String get ecgFindingsToReview => 'Findings to revisit';
+
+  @override
+  String ecgReferenceDiagnosis(String diagnosis) {
+    return 'Reference diagnosis · $diagnosis';
+  }
+
+  @override
+  String ecgSelectedDiagnosis(String diagnosis) {
+    return 'Your diagnosis was $diagnosis.';
+  }
+
+  @override
+  String get ecgDifferentDiagnosis => 'You suggested a different diagnosis.';
+
+  @override
+  String ecgUnknownDiagnosis(int id) {
+    return 'Diagnosis #$id';
+  }
+
+  @override
+  String get ecgSecondaryCorrect => 'Secondary diagnoses correct';
+
+  @override
+  String get ecgSecondaryIncorrect => 'Secondary diagnoses need review';
+
+  @override
+  String ecgMissingSecondary(String diagnosis) {
+    return 'Missed diagnosis · $diagnosis';
+  }
+
+  @override
+  String ecgExtraSecondary(String diagnosis) {
+    return 'Unexpected diagnosis · $diagnosis';
+  }
+
+  @override
+  String ecgPracticeScore(int score) {
+    return 'Practice score $score of 5';
+  }
+
+  @override
+  String get ecgPracticeScoreCriteria =>
+      'Based on the primary diagnosis, steps completed and time.';
+
+  @override
+  String ecgPracticeTime(int seconds) {
+    return 'Time spent ${seconds}s';
+  }
+
+  @override
+  String get ecgStepsSkipped => 'Some interpretation steps were skipped.';
+
+  @override
+  String get ecgNoFindingsComparison =>
+      'There are no reference findings to compare with your interpretation.';
+
+  @override
+  String get quizContinuationRetry => 'Retry loading the quiz recommendation';
+
+  @override
+  String get ecgContinuationRetry => 'Retry loading the ECG recommendation';
+
+  @override
+  String get quizCheckingRecommendation => 'Checking what to review…';
+
+  @override
+  String get quizPracticeMissedThisRound => 'Questions missed this round';
+
+  @override
+  String get quizEarlierQuestionsToReview =>
+      'There are missed questions from earlier practice to review.';
+
+  @override
+  String quizRecommendationReason(String topic, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count missed questions',
+      one: 'one missed question',
+    );
+    return 'Review $topic · $_temp0';
+  }
+
+  @override
+  String quizRelatedEcgReason(String topic) {
+    return 'Use this ECG case to practice $topic.';
+  }
+
+  @override
+  String get quizStartRelatedEcg => 'Start ECG case';
+
+  @override
+  String get quizRelatedEcgUnavailable =>
+      'The recommended ECG case is unavailable.';
 }

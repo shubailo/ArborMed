@@ -3,11 +3,13 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:arbor_med/theme/cozy_theme.dart';
 import 'package:arbor_med/widgets/cozy/liquid_button.dart';
 import '../../../features/quiz/widgets/questions/report_issue_dialog.dart';
+import '../../../generated/l10n/app_localizations.dart';
 
 class FeedbackBottomSheet extends StatelessWidget {
   final bool isCorrect;
   final String explanation;
   final VoidCallback onContinue;
+  final VoidCallback? onFinish;
   final dynamic questionId;
 
   const FeedbackBottomSheet({
@@ -15,6 +17,7 @@ class FeedbackBottomSheet extends StatelessWidget {
     required this.isCorrect,
     required this.explanation,
     required this.onContinue,
+    this.onFinish,
     this.questionId,
   });
 
@@ -156,6 +159,12 @@ class FeedbackBottomSheet extends StatelessWidget {
                 fullWidth: true,
                 onPressed: onContinue,
               ),
+              if (onFinish != null)
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: palette.textPrimary),
+                  onPressed: onFinish,
+                  child: Text(AppLocalizations.of(context)!.quizFinishPractice),
+                ),
             ],
           ),
         ),

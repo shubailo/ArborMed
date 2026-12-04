@@ -1,6 +1,7 @@
 const db = require('../config/db');
 const { withTransaction } = require('../utils/dbHelpers');
 const analyticsEngine = require('./analyticsEngine');
+const bloomProgression = require('./bloomProgression');
 
 // In both selection and persistence, a previously unstudied topic starts at
 // level two if any of its linked topics already meets the Nexus threshold.
@@ -48,7 +49,7 @@ class PedagogicalEngine {
      * @param {number|null} [levelOverride=null]
      * @returns {Promise<Object|null>}
      */
-    async getChallenge(userId, topicSlug, excludedIds = [], levelOverride = null) {
+    async getChallenge(userId, topicSlug, excludedIds = [], levelOverride = null, bloomScope = null) {
         const excludeParam = Array.isArray(excludedIds) && excludedIds.length > 0 ? excludedIds : null;
 
         // --- 1. PREDICTIVE OVERRIDE ---
@@ -82,6 +83,12 @@ class PedagogicalEngine {
             }
         }
 
+        // Immediately after a level change, show a task at the new level.
+        if (bloomScope?.bloom_transition && !bloomScope.level_correct_count && !bloomScope.consecutive_wrong) {
+            const firstAtLevel = await bloomProgression.selectQuestion(userId, bloomScope, excludedIds);
+            if (firstAtLevel && !firstAtLevel.is_review) return firstAtLevel;
+        }
+
         // --- 2. SPACED REPETITION (SRS) OVERDUE QUEUE ---
         const dueReview = await db.query(`
             SELECT q.*, t.slug AS topic_slug, uqp.interval_days AS stability, uqp.easiness_factor AS srs_easiness_factor
@@ -98,6 +105,10 @@ class PedagogicalEngine {
         `, [userId, topicSlug, excludeParam]);
 
         if (dueReview.rows.length > 0) {
+            if (bloomScope) return {
+                ...dueReview.rows[0], ...bloomProgression.progressFields(bloomScope),
+                is_review: true, selectionReason: 'SRS_REVIEW',
+            };
             const topicProgress = await this._ensureUserTopicProgress(userId, dueReview.rows[0].topic_slug);
             return {
                 ...dueReview.rows[0],
@@ -133,6 +144,7 @@ class PedagogicalEngine {
               AND (source.slug = $2 OR source.parent_id = (SELECT id FROM topics WHERE slug = $2))
               AND failed.bloom_level >= 3 AND failed.active AND candidate.active
               AND ($3::int[] IS NULL OR candidate.id != ALL($3::int[]))
+              AND ($4::int IS NULL OR target.id = $4 OR target.parent_id = $4)
               AND NOT EXISTS (
                   SELECT 1 FROM responses newer
                   WHERE newer.user_id = r.user_id AND newer.question_id = r.question_id
@@ -144,10 +156,14 @@ class PedagogicalEngine {
               )
             ORDER BY r.created_at DESC, r.id DESC, RANDOM()
             LIMIT 1
-        `, [userId, topicSlug, excludeParam]);
+        `, [userId, topicSlug, excludeParam, bloomScope?.root_id ?? null]);
 
         if (prerequisite.rows.length) {
             const { failed_id, ...question } = prerequisite.rows[0];
+            if (bloomScope) return {
+                ...question, ...bloomProgression.progressFields(bloomScope),
+                is_review: true, selectionReason: `FAIL_DOWN_PREREQ_${failed_id}`,
+            };
             const progress = await this._ensureUserTopicProgress(userId, question.topic_slug);
             return {
                 ...question,
@@ -159,6 +175,8 @@ class PedagogicalEngine {
                 selectionReason: `FAIL_DOWN_PREREQ_${failed_id}`,
             };
         }
+
+        if (bloomScope) return bloomProgression.selectQuestion(userId, bloomScope, excludedIds);
 
         // Prefer an unseen question. For a parent subject, each section uses
         // the same topic progress that submitAnswer updates for its questions.
@@ -208,11 +226,11 @@ class PedagogicalEngine {
      * @param {number|null} [responseTimeMs=null]
      * @returns {Promise<Object>}
      */
-    async resolveResponse(userId, topicSlug, questionId, isCorrect, quality = null, responseTimeMs = null, client = null) {
+    async resolveResponse(userId, topicSlug, questionId, isCorrect, quality = null, responseTimeMs = null, client = null, assessment = null) {
         if (!client) {
             return withTransaction(async tx => {
                 await tx.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
-                return this.resolveResponse(userId, topicSlug, questionId, isCorrect, quality, responseTimeMs, tx);
+                return this.resolveResponse(userId, topicSlug, questionId, isCorrect, quality, responseTimeMs, tx, assessment);
             });
         }
         // Compute implicit quality from latency if not explicitly provided
@@ -247,7 +265,17 @@ class PedagogicalEngine {
         let promotedTo = null;
         let demotedTo = null;
 
-        if (isCorrect) {
+        let bloom = null;
+        if (assessment) {
+            const { scope, question, token, responseId } = assessment;
+            bloom = await bloomProgression.applyAnswer(client, userId, scope, question, token, responseId, isCorrect);
+            currentBloom = bloom.currentLevel;
+            currentStreak = bloom.streak;
+            levelCorrectCount = bloom.points;
+            consecutiveWrong = bloom.wrongStreak;
+            promotedTo = bloom.event === 'PROMOTION' ? currentBloom : null;
+            demotedTo = bloom.event === 'DEMOTION' ? currentBloom : null;
+        } else if (isCorrect) {
             currentStreak += 1;
             levelCorrectCount += 1;
             consecutiveWrong = 0;
@@ -319,6 +347,11 @@ class PedagogicalEngine {
             userId,
             topicSlug
         ]);
+        if (bloom) await client.query(`
+            UPDATE user_topic_progress
+            SET unlocked_bloom_level = $3, bloom_visit = $4, bloom_transition = $5, bloom_focus_slug = $6
+            WHERE user_id = $1 AND topic_slug = $2`,
+        [userId, topicSlug, bloom.highestLevel, bloom.visit, bloom.transition, bloom.focusSlug]);
 
         const streakProgress = Math.min(1.0, levelCorrectCount / this.PROMOTION_THRESHOLD);
         const levelDirection = promotedTo ? 'UP' : (demotedTo ? 'DOWN' : 'NONE');
@@ -337,6 +370,7 @@ class PedagogicalEngine {
             streak: currentStreak,
             current_streak: currentStreak,
             event: promotedTo ? 'PROMOTION' : (demotedTo ? 'DEMOTION' : null),
+            ...(bloom ? { bloomEligible: bloom.eligible, highestBloomLevel: bloom.highestLevel } : {}),
             quality: computedQuality
         };
     }
@@ -452,6 +486,7 @@ class PedagogicalEngine {
             JOIN topics target ON target.slug = link.value->>'topic_slug'
             WHERE source.slug = $2 AND target.id <> source.id
               AND jsonb_typeof(link.value->'topic_slug') = 'string'
+              AND (target.nexus_metadata ->> 'bloom_progression') IS DISTINCT FROM 'true'
             ON CONFLICT (user_id, topic_slug) DO UPDATE
             SET current_bloom_level = GREATEST(user_topic_progress.current_bloom_level, 2)
             WHERE user_topic_progress.current_bloom_level < 2 AND user_topic_progress.mastery_score = 0

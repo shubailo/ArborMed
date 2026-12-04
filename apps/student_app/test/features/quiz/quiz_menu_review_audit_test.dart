@@ -5,10 +5,13 @@ import 'dart:async';
 import 'package:arbor_med/core/api_endpoints.dart';
 import 'package:arbor_med/features/analytics/providers/stats_provider.dart';
 import 'package:arbor_med/features/analytics/widgets/weakness_radar_chart.dart';
+import 'package:arbor_med/features/ecg/screens/ecg_practice_screen.dart';
+import 'package:arbor_med/features/quiz/providers/submission_queue.dart';
 import 'package:arbor_med/features/quiz/widgets/quiz_menu.dart';
 import 'package:arbor_med/features/quiz/widgets/smart_review_sheet.dart';
 import 'package:arbor_med/generated/l10n/app_localizations.dart';
 import 'package:arbor_med/services/api_service.dart';
+import 'package:arbor_med/services/admin_question_provider.dart';
 import 'package:arbor_med/services/auth_provider.dart';
 import 'package:arbor_med/services/audio_provider.dart';
 import 'package:arbor_med/services/theme_service.dart';
@@ -53,6 +56,13 @@ class _Audio extends ChangeNotifier implements AudioProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _Queue extends Fake implements SubmissionQueue {
+  final updates = StreamController<Map<String, dynamic>>.broadcast(sync: true);
+
+  @override
+  Stream<Map<String, dynamic>> get receipts => updates.stream;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late _Auth auth;
@@ -82,6 +92,8 @@ void main() {
       }
       if (path == review) return {'recommendations': []};
       if (path == readiness) return {'overallReadiness': 0, 'breakdown': []};
+      if (path == ApiEndpoints.ecgContinuation) return null;
+      if (path.startsWith('/quiz/continuation/')) return null;
       return [];
     };
   });
@@ -89,12 +101,14 @@ void main() {
     stats.dispose();
     auth.dispose();
   });
-  Widget app(Widget widget, {String lang = 'en'}) => MultiProvider(
+  Widget app(Widget widget, {String lang = 'en', SubmissionQueue? queue}) => MultiProvider(
           providers: [
             ChangeNotifierProvider.value(value: stats),
             ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider(create: (_) => AdminQuestionProvider(auth)),
             ChangeNotifierProvider<AudioProvider>(create: (_) => _Audio()),
-            ChangeNotifierProvider<ThemeService>(create: (_) => ThemeService())
+            ChangeNotifierProvider<ThemeService>(create: (_) => ThemeService()),
+            if (queue != null) Provider<SubmissionQueue>.value(value: queue),
           ],
           child: MaterialApp(
               locale: Locale(lang),
@@ -122,6 +136,167 @@ void main() {
     await t.binding.setSurfaceSize(const Size(320, 290));
     addTearDown(() => t.binding.setSurfaceSize(null));
   }
+
+  testWidgets('a fresh login only uses its own synchronized continuation', (t) async {
+    final old = Completer<dynamic>();
+    final current = Completer<dynamic>();
+    const path = '/quiz/continuation/renal-system';
+    final fallback = auth.apiService.read;
+    auth.apiService.read = (endpoint) {
+      if (endpoint != path) return fallback(endpoint);
+      return auth.sessionRevision == 0 ? old.future : current.future;
+    };
+    List<int>? reviewIds;
+    await t.pumpWidget(app(QuizMenuWidget(
+      onSystemSelected: (name, slug) => selections.add((name, slug)),
+      onReviewSelected: (name, slug, ids) {
+        selections.add((name, slug));
+        reviewIds = ids;
+      },
+    ), lang: 'hu'));
+    await frames(t);
+    auth.logInAgain();
+    await frames(t);
+    old.complete({'nameEn': 'Old topic', 'questionIds': [77]});
+    await frames(t);
+    expect(find.text('Old topic'), findsNothing);
+    current.complete({
+      'nameEn': 'Renal system',
+      'nameHu': 'A veseműködés kórélettana',
+      'questionIds': [17, 18],
+    });
+    await frames(t);
+    expect(find.text('A veseműködés kórélettana'), findsOneWidget);
+    await hit(t, 'Hibás kérdések ismétlése');
+    expect(selections, [('A veseműködés kórélettana', 'renal-system')]);
+    expect(reviewIds, [17, 18]);
+  });
+
+  testWidgets('the practice menu opens the recommended ECG and refreshes it after returning', (t) async {
+    final old = Completer<dynamic>();
+    var reviewEcg = true;
+    var casesUnavailable = true;
+    final fallback = auth.apiService.read;
+    auth.apiService.read = (path) async {
+      if (path == ApiEndpoints.ecgContinuation) {
+        if (auth.sessionRevision == 0) return old.future;
+        return {'caseId': reviewEcg ? 19 : 23, 'review': reviewEcg};
+      }
+      if (path == ApiEndpoints.ecgCases) {
+        if (casesUnavailable) throw StateError('Temporary case list failure');
+        return [
+          {'id': 19, 'findings_json': {'history': 'The saved ECG case'}},
+          {'id': 23, 'findings_json': {'history': 'The next ECG case'}},
+        ];
+      }
+      return fallback(path);
+    };
+
+    await t.pumpWidget(app(menu()));
+    await frames(t);
+    auth.logInAgain();
+    await frames(t);
+    old.complete({'caseId': 99, 'review': false});
+    await frames(t);
+
+    await hit(t, 'Start recommended review');
+    final screen = find.byType(ECGPracticeScreen);
+    expect(t.widget<ECGPracticeScreen>(screen).initialContinuation?.caseId, 19);
+    expect(find.text('Could not load ECG practice.'), findsOneWidget);
+    casesUnavailable = false;
+    reviewEcg = false;
+    await hit(t, 'Retry');
+    expect(find.text('The saved ECG case'), findsOneWidget);
+
+    Navigator.of(t.element(screen)).pop();
+    await t.pumpAndSettle();
+    await hit(t, 'Start next case');
+    expect(t.widget<ECGPracticeScreen>(screen).initialContinuation?.caseId, 23);
+    expect(find.text('The next ECG case'), findsOneWidget);
+  });
+
+  testWidgets('newly synchronized pilot answers refresh an already open practice menu', (t) async {
+    final queue = _Queue();
+    addTearDown(queue.updates.close);
+    const path = '/quiz/continuation/renal-system';
+    final fallback = auth.apiService.read;
+    var questionIds = [17];
+    auth.apiService.read = (endpoint) async => endpoint == path
+        ? {'nameEn': 'Renal system', 'questionIds': questionIds}
+        : fallback(endpoint);
+
+    await t.pumpWidget(app(QuizMenuWidget(
+      onSystemSelected: (name, slug) => selections.add((name, slug)),
+      onReviewSelected: (name, slug, ids) => fail('The corrected question should not be retried'),
+    ), queue: queue));
+    await frames(t);
+    expect(find.text('Retry missed questions'), findsOneWidget);
+    expect(auth.apiService.paths.where((value) => value == path), hasLength(1));
+
+    questionIds = [];
+    queue.updates.add({'topicSlug': 'respiratory'});
+    await frames(t);
+    expect(auth.apiService.paths.where((value) => value == path), hasLength(1));
+    queue.updates.add({'topicSlug': 'renal-system'});
+    queue.updates.add({'topicSlug': 'renal-system'});
+    await frames(t);
+    expect(auth.apiService.paths.where((value) => value == path), hasLength(2));
+    expect(find.text('Retry missed questions'), findsNothing);
+    await hit(t, 'Keep practicing this topic');
+    expect(selections, [('Renal system', 'renal-system')]);
+  });
+
+  testWidgets('a failed ECG recommendation leaves the quiz recommendation actionable', (t) async {
+    final fallback = auth.apiService.read;
+    var ecgFails = true;
+    auth.apiService.read = (path) async {
+      if (path == ApiEndpoints.ecgContinuation) {
+        if (ecgFails) throw StateError('Temporary ECG read failure');
+        return {'caseId': 19, 'review': true};
+      }
+      if (path == '/quiz/continuation/renal-system') {
+        return {'nameEn': 'Renal system', 'questionIds': [17]};
+      }
+      return fallback(path);
+    };
+    await t.pumpWidget(app(QuizMenuWidget(
+      onSystemSelected: (name, slug) => selections.add((name, slug)),
+      onReviewSelected: (name, slug, ids) => selections.add((name, slug)),
+    )));
+    await frames(t);
+    expect(find.text('Retry missed questions'), findsOneWidget);
+    ecgFails = false;
+    await hit(t, 'Retry loading the ECG recommendation');
+    expect(find.text('Start recommended review'), findsOneWidget);
+    expect(find.text('Retry missed questions'), findsOneWidget);
+    expect(find.text('Retry loading the ECG recommendation'), findsNothing);
+  });
+
+  testWidgets('the initial recommendations arrive together without moving the practice buttons', (t) async {
+    final slowerQuiz = Completer<dynamic>();
+    final fallback = auth.apiService.read;
+    auth.apiService.read = (path) async {
+      if (path == ApiEndpoints.ecgContinuation) return {'caseId': 19, 'review': true};
+      if (path == ApiEndpoints.quizContinuation('renal-system')) return slowerQuiz.future;
+      return fallback(path);
+    };
+    await t.pumpWidget(app(QuizMenuWidget(
+      onSystemSelected: (name, slug) => selections.add((name, slug)),
+      onReviewSelected: (name, slug, ids) => selections.add((name, slug)),
+    )));
+    await frames(t);
+    final subjects = find.text('Subjects').hitTestable();
+    expect(subjects, findsOneWidget);
+    final position = t.getCenter(subjects);
+    expect(find.text('Start recommended review'), findsNothing);
+    expect(find.text('Checking what to review…'), findsOneWidget);
+
+    slowerQuiz.complete({'nameEn': 'Renal system', 'questionIds': [17]});
+    await frames(t);
+    expect(t.getCenter(subjects), position);
+    expect(find.text('Start recommended review'), findsOneWidget);
+    expect(find.text('Retry missed questions'), findsOneWidget);
+  });
 
   testWidgets(
       'catalog follows API roots, nested sections, locale and original slug',

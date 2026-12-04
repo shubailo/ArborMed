@@ -2,10 +2,13 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
+import '../../../core/api_endpoints.dart';
 import '../../../features/analytics/models/ecg_case.dart';
-import '../../../features/analytics/models/ecg_diagnosis.dart';
+import '../../../generated/l10n/app_localizations.dart';
 import '../../../services/admin_question_provider.dart';
 import '../../../theme/cozy_theme.dart';
+import '../models/ecg_continuation.dart';
 import '../services/ecg_grading_service.dart';
 import '../widgets/basic_interpretation_page.dart';
 import '../widgets/diagnosis_management_page.dart';
@@ -16,7 +19,14 @@ import '../widgets/morphology_page.dart';
 
 /// Interactive ECG clinical practice challenge screen.
 class ECGPracticeScreen extends StatefulWidget {
-  const ECGPracticeScreen({super.key});
+  const ECGPracticeScreen({
+    super.key,
+    this.initialContinuation,
+    this.requireInitialCase = false,
+  });
+
+  final EcgContinuation? initialContinuation;
+  final bool requireInitialCase;
 
   @override
   State<ECGPracticeScreen> createState() => _ECGPracticeScreenState();
@@ -63,20 +73,29 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
   final Set<String> _interactedSections = {};
   bool _triedSubmit = false;
   bool _submitting = false;
+  late final (int, int) _session;
+  String? _submissionId;
+  String? _submittedDiagnoses;
+  EcgContinuation? _continuation;
+  EcgContinuation? _requestedContinuation;
+  bool _isRecommendedReview = false;
 
   late PageController _pageController;
   int _currentPage = 0;
 
-  bool get _hasHistory =>
-      _currentCase?.findings['history']?.toString().trim().isNotEmpty == true;
+  String get _history => _currentCase?.localizedHistory(Localizations.localeOf(context).languageCode) ?? '';
+  bool get _hasHistory => _history.isNotEmpty;
 
   int get _totalPages => (_hasHistory ? 1 : 0) + 3;
 
   @override
   void initState() {
     super.initState();
+    _session = context.read<AdminQuestionProvider>().actionSession;
     _pageController = PageController();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadData());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadData(preferred: widget.initialContinuation);
+    });
   }
 
   @override
@@ -93,27 +112,63 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
     }
   }
 
-  Future<void> _loadData() async {
-    if (!mounted) return;
-    final stats = Provider.of<AdminQuestionProvider>(context, listen: false);
-    setState(() => _loading = true);
-    await stats.fetchECGCases();
-    if (!mounted) return;
-    if (stats.ecgCases.isNotEmpty && stats.ecgDiagnoses.isEmpty) {
-      await stats.fetchECGDiagnoses();
-    }
+  bool _active(AdminQuestionProvider stats) =>
+      mounted && stats.actionSession == _session;
 
-    if (mounted) {
-      _loadNextCase();
+  Future<EcgContinuation?> _fetchContinuation(
+      AdminQuestionProvider stats) async {
+    try {
+      return EcgContinuation.fromJson(
+          await stats.apiService.get(ApiEndpoints.ecgContinuation));
+    } catch (error) {
+      debugPrint('ECG continuation unavailable: ${error.runtimeType}');
+      return null;
     }
   }
 
-  void _loadNextCase() {
-    final stats = Provider.of<AdminQuestionProvider>(context, listen: false);
+  Future<void> _loadData({EcgContinuation? preferred}) async {
+    if (!mounted) return;
+    final stats = context.read<AdminQuestionProvider>();
+    if (!_active(stats)) return;
     setState(() {
+      _requestedContinuation = preferred;
       _loading = true;
+    });
+    final recommendation = preferred == null ? _fetchContinuation(stats) : null;
+    await stats.fetchECGCases();
+    if (!_active(stats)) return;
+    if (stats.ecgCases.isNotEmpty && stats.ecgDiagnoses.isEmpty) {
+      await stats.fetchECGDiagnoses();
+    }
+    var continuation = preferred ?? await recommendation;
+    if (!_active(stats)) return;
+    final preferredMissing = preferred != null &&
+        !stats.ecgCases.any((item) => item.id == preferred.caseId);
+    if (widget.requireInitialCase && _currentCase == null && preferredMissing) {
+      _loadNextCase(const [], null);
+      return;
+    }
+    if (preferredMissing && stats.ecgCases.isNotEmpty) {
+      continuation = await _fetchContinuation(stats);
+    }
+    if (_active(stats)) _loadNextCase(stats.ecgCases, continuation);
+  }
+
+  void _loadNextCase(List<ECGCase> cases, EcgContinuation? continuation) {
+    ECGCase? recommended;
+    for (final item in cases) {
+      if (item.id == continuation?.caseId) recommended = item;
+    }
+    final another = cases.where((item) => item.id != _currentCase?.id).toList();
+    final available = another.isNotEmpty ? another : cases;
+    setState(() {
       _showFeedback = false;
       _feedbackReport = null;
+      _submissionId = null;
+      _submittedDiagnoses = null;
+      _continuation = null;
+      _isRecommendedReview =
+          recommended != null && continuation?.review == true;
 
       // Reset values
       _rhythmRegularity = '';
@@ -140,11 +195,11 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
       _interactedSections.clear();
       _triedSubmit = false;
 
-      final cases = stats.ecgCases;
-      _currentCase = cases.isEmpty ? null : cases[Random().nextInt(cases.length)];
-      if (_currentCase != null) {
-        _startTime = DateTime.now();
-      }
+      _currentCase = recommended ??
+          (available.isEmpty
+              ? null
+              : available[Random().nextInt(available.length)]);
+      _startTime = _currentCase == null ? null : DateTime.now();
       _currentPage = 0;
       if (_pageController.hasClients) {
         _pageController.jumpToPage(0);
@@ -185,6 +240,7 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
     if (_currentCase == null) return;
 
     final stats = Provider.of<AdminQuestionProvider>(context, listen: false);
+    if (!_active(stats)) return;
     final submission = EcgSubmission(
       rhythmRegularity: _rhythmRegularity,
       isSinus: _isSinus,
@@ -193,7 +249,7 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
       prCategory: _prCategory,
       qrsCategory: _qrsCategory,
       qtCategory: _qtCategory,
-      avBlock: _avBlock,
+      avBlock: _prCategory == 'Prolonged' ? _avBlock : '',
       saBlock: _saBlock,
       axis: _axis,
       pWaveMorph: _pWaveMorph,
@@ -211,43 +267,53 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
     );
 
     final duration = DateTime.now().difference(_startTime ?? DateTime.now());
+    final secondary = submission.selectedSecondaryDiagnoses.toSet().toList()
+      ..sort();
+    final diagnosisKey =
+        '${submission.selectedDiagnosisId}:${secondary.join(',')}';
+    if (_submittedDiagnoses != diagnosisKey) {
+      _submissionId = const Uuid().v4();
+      _submittedDiagnoses = diagnosisKey;
+    }
 
     setState(() => _submitting = true);
     try {
       final feedback = await stats.apiService
           .post('/ecg/cases/${_currentCase!.id}/interpretations', {
         'diagnosisId': submission.selectedDiagnosisId,
-        'secondaryDiagnosisIds': submission.selectedSecondaryDiagnoses,
+        'secondaryDiagnosisIds': secondary,
+        'submissionId': _submissionId,
       });
-      if (!mounted) return;
+      if (!_active(stats)) return;
       final reviewCase = ECGCase.fromJson(feedback['case']);
-      final fallbackDiagnosis = stats.ecgDiagnoses.firstWhere(
-        (d) => d.id == reviewCase.diagnosisId,
-        orElse: () =>
-            ECGDiagnosis(id: 0, code: '?', nameEn: 'Unknown', nameHu: ''),
-      );
-
       final result = EcgGradingService.grade(
         submission: submission,
         ecgCase: reviewCase,
         duration: duration,
         interactedSections: _interactedSections,
-        fallbackMasterFindings: fallbackDiagnosis.standardFindings,
       );
 
       setState(() {
+        final correct = feedback['primaryCorrect'] == true &&
+            feedback['secondaryCorrect'] == true;
         _showFeedback = true;
         _currentCase = reviewCase;
+        _continuation = EcgContinuation.fromJson(feedback['continuation']) ??
+            (correct
+                ? null
+                : EcgContinuation(caseId: reviewCase.id, review: true));
         _feedbackReport = {
           ...result.toMap(),
           'primary_dx_correct': feedback['primaryCorrect'],
           'secondaryDxCorrect': feedback['secondaryCorrect'],
-          'isCorrect': feedback['primaryCorrect'] == true &&
-              feedback['secondaryCorrect'] == true,
+          'isCorrect': correct,
+          'diagnosisImproved': feedback['diagnosisImproved'] == true,
+          'selectedDiagnosisId': submission.selectedDiagnosisId,
+          'selectedSecondaryDiagnoses': secondary,
         };
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted && stats.actionSession == _session) {
         final hu = Localizations.localeOf(context).languageCode == 'hu';
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(hu
@@ -255,7 +321,7 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
                 : 'Grading is unavailable. Please try again.')));
       }
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (_active(stats)) setState(() => _submitting = false);
     }
   }
 
@@ -312,6 +378,15 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
   Widget build(BuildContext context) {
     final palette = CozyTheme.of(context);
     final isHu = Localizations.localeOf(context).languageCode == 'hu';
+    final session =
+        context.select((AdminQuestionProvider stats) => stats.actionSession);
+    if (_session != session) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: Center(
+            child: Text(AppLocalizations.of(context)!.quizReviewSessionEnded)),
+      );
+    }
 
     if (_loading) {
       return Scaffold(
@@ -320,21 +395,33 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
     }
 
     final stats = context.read<AdminQuestionProvider>();
-    final loadFailed = stats.ecgCasesFailed || (_currentCase != null && stats.ecgDiagnosesFailed);
+    final loadFailed = stats.ecgCasesFailed ||
+        (_currentCase != null && stats.ecgDiagnosesFailed);
     if (_currentCase == null || loadFailed) {
+      final suggestedCaseMissing =
+          widget.requireInitialCase && _currentCase == null;
       return Scaffold(
+        appBar: suggestedCaseMissing ? _buildAppBar(palette, isHu) : null,
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 loadFailed
-                    ? (isHu ? 'Az EKG-gyakorlás nem tölthető be.' : 'Could not load ECG practice.')
-                    : (isHu ? 'Nincsenek elérhető EKG esetek.' : 'No ECG cases available.'),
+                    ? (isHu
+                        ? 'Az EKG-gyakorlás nem tölthető be.'
+                        : 'Could not load ECG practice.')
+                    : suggestedCaseMissing
+                        ? AppLocalizations.of(context)!.quizRelatedEcgUnavailable
+                        : (isHu
+                        ? 'Nincsenek elérhető EKG esetek.'
+                        : 'No ECG cases available.'),
                 style: TextStyle(color: palette.textPrimary),
               ),
-              if (loadFailed)
-                TextButton(onPressed: _loadData, child: Text(isHu ? 'Újrapróbálkozás' : 'Retry')),
+              if (loadFailed || suggestedCaseMissing)
+                TextButton(
+                    onPressed: () => _loadData(preferred: _requestedContinuation),
+                    child: Text(isHu ? 'Újrapróbálkozás' : 'Retry')),
             ],
           ),
         ),
@@ -346,7 +433,8 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
         feedbackReport: _feedbackReport,
         currentCase: _currentCase,
         interactedSections: _interactedSections,
-        onNextCase: _loadData,
+        reviewRecommended: _continuation?.review == true,
+        onNextCase: () => _loadData(preferred: _continuation),
       );
     }
 
@@ -491,7 +579,9 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
         onPressed: () => Navigator.pop(context),
       ),
       title: Text(
-        isHu ? "EKG Gyakorlás" : "ECG Challenge",
+        _isRecommendedReview
+            ? AppLocalizations.of(context)!.ecgReviewCaseTitle
+            : (isHu ? 'EKG Gyakorlás' : 'ECG Challenge'),
         style: TextStyle(
           color: palette.textPrimary,
           fontWeight: FontWeight.bold,
@@ -568,7 +658,7 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
             border: Border.all(color: palette.primary.withValues(alpha: 0.1)),
           ),
           child: Text(
-            _currentCase!.findings['history']?.toString() ?? "",
+            _history,
             style: TextStyle(
               fontSize: 16,
               height: 1.5,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../theme/cozy_theme.dart';
 import '../providers/ecg_wizard_state.dart';
+import 'ecg_labels.dart';
 
 class MorphologyPage extends StatelessWidget {
   final String axis;
@@ -79,6 +80,7 @@ class MorphologyPage extends StatelessWidget {
   ) {
     final palette = CozyTheme.of(context);
     bool hasError = triedSubmit && value.isEmpty;
+    final hu = Localizations.localeOf(context).languageCode == 'hu';
 
     return InputDecorator(
       decoration: CozyTheme.inputDecoration(context, label).copyWith(
@@ -96,7 +98,7 @@ class MorphologyPage extends StatelessWidget {
           value: value.isEmpty ? null : value,
           isExpanded: true,
           hint: Text(
-            "Select $label...",
+            hu ? 'Válassz' : 'Select',
             style: TextStyle(
               fontSize: 14,
               color: hasError
@@ -109,7 +111,7 @@ class MorphologyPage extends StatelessWidget {
                 (r) => DropdownMenuItem(
                   value: r,
                   child: Text(
-                    r,
+                    ecgOptionLabel(r, hu),
                     style: const TextStyle(fontSize: 14),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -128,23 +130,24 @@ class MorphologyPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hu = Localizations.localeOf(context).languageCode == 'hu';
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        _buildSectionHeader(context, "4. Axis", Icons.explore),
+        _buildSectionHeader(context, ecgFindingLabel('axis', 'Axis', hu), Icons.explore),
         const SizedBox(height: 16),
-        _buildDropdown(context, "Heart Axis", axis, ECGWizardState.axisList, (v) {
+        _buildDropdown(context, ecgFindingLabel('axis', 'Heart axis', hu), axis, ECGWizardState.axisList, (v) {
           onAxisChanged(v);
           onInteracted("axis");
         }),
         const SizedBox(height: 32),
 
-        _buildSectionHeader(context, "5/6/7. Morphology", Icons.graphic_eq),
+        _buildSectionHeader(context, hu ? 'Morfológia' : 'Morphology', Icons.graphic_eq),
         const SizedBox(height: 16),
         Row(
           children: [
             Expanded(
-              child: _buildDropdown(context, "P-Wave", pWaveMorph, ECGWizardState.pMorphs, (v) {
+              child: _buildDropdown(context, ecgFindingLabel('pmorph', 'P wave', hu), pWaveMorph, ECGWizardState.pMorphs, (v) {
                 onPWaveMorphChanged(v);
                 onInteracted("morphology");
               }),
@@ -153,7 +156,7 @@ class MorphologyPage extends StatelessWidget {
             Expanded(
               child: _buildDropdown(
                 context,
-                "Atrial Enlargement",
+                ecgFindingLabel('atrial', 'Atrial enlargement', hu),
                 atrialEnlargement,
                 ECGWizardState.atrialSizes,
                 (v) {
@@ -170,7 +173,7 @@ class MorphologyPage extends StatelessWidget {
             Expanded(
               child: _buildDropdown(
                 context,
-                "QRS Hypertrophy",
+                ecgFindingLabel('hypertrophy', 'Ventricular hypertrophy', hu),
                 hypertrophy,
                 ECGWizardState.hypertrophyOpts,
                 (v) {
@@ -181,7 +184,7 @@ class MorphologyPage extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: _buildDropdown(context, "Bundle Branch Block", bbb, ECGWizardState.bbbOpts, (v) {
+              child: _buildDropdown(context, ecgFindingLabel('bbb', 'Bundle branch block', hu), bbb, ECGWizardState.bbbOpts, (v) {
                 onBbbChanged(v);
                 onInteracted("morphology");
               }),
@@ -189,7 +192,7 @@ class MorphologyPage extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        _buildDropdown(context, "Pathological Q-Waves", qWaves, ECGWizardState.qWaveOpts, (v) {
+        _buildDropdown(context, ecgFindingLabel('qwaves', 'Pathological Q waves', hu), qWaves, ECGWizardState.qWaveOpts, (v) {
           onQWavesChanged(v);
           onInteracted("morphology");
         }),
@@ -197,14 +200,14 @@ class MorphologyPage extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: _buildDropdown(context, "ST Ischemia", ischemia, ECGWizardState.ischemiaOpts, (v) {
+              child: _buildDropdown(context, ecgFindingLabel('st', 'ST segment', hu), ischemia, ECGWizardState.ischemiaOpts, (v) {
                 onIschemiaChanged(v);
                 onInteracted("morphology");
               }),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: _buildDropdown(context, "T-Wave", tWave, ECGWizardState.tWaveOpts, (v) {
+              child: _buildDropdown(context, ecgFindingLabel('twave', 'T wave', hu), tWave, ECGWizardState.tWaveOpts, (v) {
                 onTWaveChanged(v);
                 onInteracted("morphology");
               }),

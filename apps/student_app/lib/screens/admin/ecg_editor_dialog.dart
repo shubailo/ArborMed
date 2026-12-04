@@ -130,6 +130,8 @@ class _ECGEditorDialogState extends State<ECGEditorDialog> {
 
   // Step 0: History
   final TextEditingController _historyController = TextEditingController();
+  final TextEditingController _historyEnController = TextEditingController();
+  final TextEditingController _historyHuController = TextEditingController();
 
   // Step 1: Rhythm
   String _rhythmRegularity = 'Regular';
@@ -183,6 +185,8 @@ class _ECGEditorDialogState extends State<ECGEditorDialog> {
 
       final data = ECGEditorFormData.fromFindings(c.findings);
       _historyController.text = data.history;
+      _historyEnController.text = data.historyEn;
+      _historyHuController.text = data.historyHu;
       _rhythmRegularity = data.rhythmRegularity;
       _isSinus = data.isSinus;
       _conductionRatio = data.conductionRatio;
@@ -224,6 +228,8 @@ class _ECGEditorDialogState extends State<ECGEditorDialog> {
   @override
   void dispose() {
     _historyController.dispose();
+    _historyEnController.dispose();
+    _historyHuController.dispose();
     _rateController.dispose();
     _managementNotesController.dispose();
     super.dispose();
@@ -294,7 +300,10 @@ class _ECGEditorDialogState extends State<ECGEditorDialog> {
     }
 
     final data = ECGEditorFormData(
-      history: _historyController.text, rhythmRegularity: _rhythmRegularity,
+      history: _historyController.text,
+      historyEn: _historyEnController.text,
+      historyHu: _historyHuController.text,
+      rhythmRegularity: _rhythmRegularity,
       isSinus: _isSinus, conductionRatio: _conductionRatio,
       rate: int.tryParse(_rateController.text.trim()) ?? 60,
       prCategory: _prCategory, qrsCategory: _qrsCategory, qtCategory: _qtCategory,
@@ -497,6 +506,24 @@ class _ECGEditorDialogState extends State<ECGEditorDialog> {
                         prefixIcon: const Icon(Icons.person_outline, color: Colors.grey),
                       ),
                       onChanged: (_) => _markEdited("history"),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _historyEnController,
+                      maxLines: 2,
+                      decoration: _getDecoration(
+                        'history_en', l10n.adminEcgHistoryEn,
+                      ),
+                      onChanged: (_) => _markEdited('history_en'),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _historyHuController,
+                      maxLines: 2,
+                      decoration: _getDecoration(
+                        'history_hu', l10n.adminEcgHistoryHu,
+                      ),
+                      onChanged: (_) => _markEdited('history_hu'),
                     ),
                     const SizedBox(height: 24),
 

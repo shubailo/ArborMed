@@ -17,6 +17,11 @@ import 'package:arbor_med/features/quiz/widgets/components/quiz_feedback_overlay
 import 'package:arbor_med/services/audio_provider.dart';
 import 'package:arbor_med/widgets/cozy/cozy_progress_bar.dart'; // Solves PulseNotifier error
 import 'package:arbor_med/features/quiz/models/quiz_ui_state.dart';
+import 'package:arbor_med/generated/l10n/app_localizations.dart';
+import '../models/quiz_learning_path.dart';
+import '../../ecg/models/ecg_continuation.dart';
+import '../../ecg/screens/ecg_practice_screen.dart';
+import '../widgets/quiz_practice_summary.dart';
 
 class QuizSessionScreen extends StatefulWidget {
   final int? ownerId;
@@ -42,18 +47,25 @@ class QuizSessionScreen extends StatefulWidget {
 
 class _QuizSessionScreenState extends State<QuizSessionScreen> {
   late final int? _owner;
+  late final int _sessionRevision;
   bool _ended = false;
+  int _round = 0;
+  List<int>? _questionIds;
+  String? _practiceTopic;
 
   @override
   void initState() {
     super.initState();
-    _owner = widget.ownerId ?? context.read<AuthProvider>().user?.id;
+    final auth = context.read<AuthProvider>();
+    _owner = widget.ownerId ?? auth.user?.id;
+    _sessionRevision = auth.sessionRevision;
+    _questionIds = widget.questionIds;
   }
 
   @override
   Widget build(BuildContext context) {
-    final active = context.select<AuthProvider, int?>((auth) => auth.user?.id);
-    if (_owner == null || active != _owner) {
+    final active = context.select((AuthProvider auth) => (auth.user?.id, auth.sessionRevision));
+    if (_owner == null || active != (_owner, _sessionRevision)) {
       _ended = true;
     }
     if (_ended) {
@@ -67,26 +79,35 @@ class _QuizSessionScreenState extends State<QuizSessionScreen> {
     }
     final queue = context.read<SubmissionQueue>();
     return ChangeNotifierProvider(
+      key: ValueKey(_round),
       create: (context) => QuizController(
         apiService: queue.api,
         cacheService: context.read<QuestionCacheService>(),
         db: queue.db,
         queue: queue,
-        systemSlug: widget.systemSlug,
+        systemSlug: _practiceTopic ?? widget.systemSlug,
         systemName: widget.systemName,
         userId: _owner!,
-        initialQuestion: widget.initialData,
-        initialSessionId: widget.sessionId,
-        questionIds: widget.questionIds,
+        initialQuestion: _round == 0 ? widget.initialData : null,
+        initialSessionId: _round == 0 ? widget.sessionId : null,
+        questionIds: _questionIds,
         languageCode: context.read<LocaleProvider>().locale.languageCode,
       ),
-      child: const _QuizView(),
+      child: _QuizView(onContinuePractice: (ids, topic) {
+        setState(() {
+          _round++;
+          _questionIds = ids.isEmpty ? null : ids;
+          _practiceTopic = topic ?? _practiceTopic;
+        });
+      }),
     );
   }
 }
 
 class _QuizView extends StatefulWidget {
-  const _QuizView();
+  const _QuizView({required this.onContinuePractice});
+
+  final void Function(List<int>, String?) onContinuePractice;
 
   @override
   State<_QuizView> createState() => _QuizViewState();
@@ -100,6 +121,36 @@ class _QuizViewState extends State<_QuizView> with WidgetsBindingObserver {
   final FocusNode _focusNode = FocusNode();
 
   StreamSubscription? _effectSubscription;
+  bool _showResults = false;
+  int? _recommendedAfter;
+  Future<QuizContinuation?>? _practiceRecommendation;
+  bool _ecgOpen = false;
+
+  Future<void> _openSuggestedEcg(int caseId) async {
+    if (_ecgOpen || ModalRoute.of(context)?.isCurrent != true) return;
+    final controller = context.read<QuizController>();
+    _ecgOpen = true;
+    try {
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ECGPracticeScreen(
+          initialContinuation: EcgContinuation(caseId: caseId, review: false),
+          requireInitialCase: true,
+        ),
+      ));
+      if (mounted) {
+        setState(() {
+          _practiceRecommendation = controller.readPracticeRecommendation();
+        });
+      }
+    } finally {
+      _ecgOpen = false;
+    }
+  }
+
+  void _finishPractice() {
+    context.read<QuizController>().pauseTimer();
+    setState(() => _showResults = true);
+  }
 
   @override
   void initState() {
@@ -119,7 +170,7 @@ class _QuizViewState extends State<_QuizView> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       controller.pauseTimer();
-    } else if (state == AppLifecycleState.resumed) {
+    } else if (state == AppLifecycleState.resumed && !_showResults) {
       controller.resumeTimer();
     }
   }
@@ -198,6 +249,42 @@ class _QuizViewState extends State<_QuizView> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final palette = CozyTheme.of(context);
     final controller = Provider.of<QuizController>(context);
+    final state = controller.state;
+    final showLearningPath = controller.tracksLearningPath;
+    final hasAttempts = controller.practiceAttempts.isNotEmpty;
+    if (showLearningPath && (_showResults || state.isReviewComplete ||
+        (!state.isLoading && state.error == null && state.currentQuestion == null))) {
+      final confirmed = controller.practiceAttempts.where((attempt) =>
+          attempt.result == QuizAttemptResult.correct ||
+          attempt.result == QuizAttemptResult.incorrect).length;
+      if (_recommendedAfter != confirmed) {
+        _recommendedAfter = confirmed;
+        _practiceRecommendation = controller.readPracticeRecommendation();
+      }
+      return Scaffold(
+        backgroundColor: palette.background,
+        body: SafeArea(
+          child: FutureBuilder<QuizContinuation?>(
+            future: _practiceRecommendation,
+            builder: (context, snapshot) => QuizPracticeSummary(
+              topic: controller.systemName,
+              attempts: controller.practiceAttempts,
+              isReview: controller.isTargetedReview,
+              recommendationLoading: snapshot.connectionState != ConnectionState.done,
+              recommendation: snapshot.connectionState == ConnectionState.done
+                  ? snapshot.data : null,
+              confirmedLevel: controller.usesConfirmedBloom ? state.currentBloomLevel : null,
+              onContinue: (ids) => widget.onContinuePractice(ids,
+                  snapshot.data?.bloomProgress == null ? null : quizLearningPathFor(controller.systemSlug)),
+              onClose: () => Navigator.pop(context),
+              onEcg: _openSuggestedEcg,
+            ),
+          ),
+        ),
+      );
+    }
+    final canFinish = showLearningPath && hasAttempts &&
+        (!state.isSubmitting || state.isAnswerChecked);
 
     // Keyboard handling
     return Focus(
@@ -244,6 +331,15 @@ class _QuizViewState extends State<_QuizView> with WidgetsBindingObserver {
                     onClose: () => Navigator.pop(context),
                     progressPulseNotifier: _progressPulseNotifier,
                   ),
+                  if (canFinish && !state.isAnswerChecked)
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton(
+                        style: TextButton.styleFrom(foregroundColor: palette.textPrimary),
+                        onPressed: _finishPractice,
+                        child: Text(AppLocalizations.of(context)!.quizFinishPractice),
+                      ),
+                    ),
 
                   // 2. The Body
                   Expanded(
@@ -254,7 +350,7 @@ class _QuizViewState extends State<_QuizView> with WidgetsBindingObserver {
             ),
 
             // 3. Feedback Sheet
-            const QuizFeedbackOverlay(),
+            QuizFeedbackOverlay(onFinish: canFinish ? _finishPractice : null),
           ],
         ),
       ),

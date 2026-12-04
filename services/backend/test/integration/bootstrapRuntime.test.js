@@ -223,6 +223,106 @@ run('HTTP on the full initialized schema as the runtime role', () => {
         }
     });
 
+    test('a returning learner resumes missed quiz and ECG practice and moves on after correction', async () => {
+        const learnerEmail = marker + '-pilot-learner@example.test';
+        const { rows: [learner] } = await db.query(`INSERT INTO users (email, password_hash, role, is_email_verified)
+            VALUES ($1, $2, 'student', true) RETURNING id`, [learnerEmail, await bcrypt.hash(loginPassword, 4)]);
+        const fixture = {
+            diagnosis_id: diagnosis.id, secondary_diagnoses_ids: [], difficulty: 'beginner',
+            image_url: '/uploads/fixture-ecg-practice.png', findings_json: { history: 'Practice fixture' },
+        };
+        const cases = [];
+        const quizPath = '/quiz/continuation/renal-system';
+        let questionId;
+        try {
+            const { rows: [renalTopic] } = await db.query(`SELECT id FROM topics WHERE slug = 'renal-system'`);
+            const question = await call(admin, '/quiz/admin/questions', 'POST', {
+                topic_id: renalTopic.id, question_type: 'single_choice', question_text_en: 'Pilot fixture?',
+                question_text_hu: 'Próbakérdés?', options_en: ['Yes', 'No'], options_hu: ['Igen', 'Nem'],
+                correct_answer: 'Yes', bloom_level: 1, difficulty: 1,
+            });
+            expect(question.status).toBe(201);
+            questionId = (await question.json()).id;
+            expect(await (await call(learner.id, quizPath)).json()).toBeNull();
+            const start = await call(learner.id, '/quiz/start', 'POST', {});
+            expect(start.status).toBe(201);
+            const { id: sessionId } = await start.json();
+            const missedQuiz = await call(learner.id, '/quiz/answer', 'POST', {
+                submissionId: randomUUID(), sessionId, questionId, userAnswer: 'Nem',
+            });
+            expect(missedQuiz.status).toBe(200);
+            expect(await missedQuiz.json()).toMatchObject({ isCorrect: false, topicSlug: 'renal-system' });
+
+            for (let i = 0; i < 2; i++) {
+                const created = await call(admin, '/ecg/cases', 'POST', fixture);
+                expect(created.status).toBe(201);
+                cases.push((await created.json()).id);
+            }
+            const caseId = cases[0];
+            const path = `/ecg/cases/${caseId}/interpretations`;
+            const { rows: [other] } = await db.query('SELECT id FROM ecg_diagnoses WHERE id <> $1 LIMIT 1', [diagnosis.id]);
+            const missed = { diagnosisId: other.id, submissionId: randomUUID() };
+
+            expect(await (await call(learner.id, '/ecg/continuation')).json()).toBeNull();
+            const replies = await Promise.all([call(learner.id, path, 'POST', missed), call(learner.id, path, 'POST', missed)]);
+            for (const reply of replies) {
+                expect(reply.status).toBe(200);
+                expect(await reply.json()).toMatchObject({ primaryCorrect: false, diagnosisImproved: false,
+                    continuation: { caseId, review: true } });
+            }
+            const { rows: [count] } = await db.query(`SELECT count(*)::int AS attempts
+                FROM ecg_practice_attempts WHERE user_id = $1 AND case_id = $2`, [learner.id, caseId]);
+            expect(count.attempts).toBe(1);
+
+            const login = await session(base, 'login', {
+                email: learnerEmail, password: loginPassword,
+            });
+            const readAsLearner = route => fetch(base + route, { headers: { Authorization: 'Bearer ' + login.token } });
+            const [reentered, quizRecommendation] = await Promise.all([
+                readAsLearner('/ecg/continuation'), readAsLearner(quizPath),
+            ]);
+            expect(reentered.headers.get('cache-control')).toBe('private, no-store');
+            expect(await reentered.json()).toEqual({ caseId, review: true });
+            expect(quizRecommendation.headers.get('cache-control')).toBe('private, no-store');
+            expect(await quizRecommendation.json()).toMatchObject({ questionIds: [questionId] });
+            expect(await (await call(student, '/ecg/continuation')).json()).toBeNull();
+            expect(await (await call(student, quizPath)).json()).toBeNull();
+            const correctedQuiz = await call(learner.id, '/quiz/answer', 'POST', {
+                submissionId: randomUUID(), sessionId, questionId, userAnswer: 'Igen',
+            });
+            expect(correctedQuiz.status).toBe(200);
+            expect(await correctedQuiz.json()).toMatchObject({ isCorrect: true });
+            expect(await (await readAsLearner(quizPath)).json()).toMatchObject({ questionIds: [] });
+            expect((await call(learner.id, path, 'POST', { ...missed, diagnosisId: diagnosis.id })).status).toBe(409);
+
+            const corrected = await call(learner.id, path, 'POST', { diagnosisId: diagnosis.id, submissionId: randomUUID() });
+            expect(corrected.status).toBe(200);
+            const result = await corrected.json();
+            expect(result).toMatchObject({ primaryCorrect: true, diagnosisImproved: true,
+                continuation: { review: false } });
+            const next = await (await call(learner.id, '/ecg/continuation')).json();
+            expect(next).toEqual(result.continuation);
+            expect(next.caseId).not.toBe(caseId);
+            expect(next.review).toBe(false);
+
+            const updated = await call(admin, `/ecg/cases/${caseId}`, 'PUT', { ...fixture, diagnosis_id: other.id });
+            expect(updated.status).toBe(200);
+            expect(await (await call(learner.id, '/ecg/continuation')).json()).toEqual({ caseId, review: false });
+            const wrongAfterEdit = await call(learner.id, path, 'POST', { diagnosisId: diagnosis.id, submissionId: randomUUID() });
+            expect(await wrongAfterEdit.json()).toMatchObject({ primaryCorrect: false });
+            expect((await call(admin, `/ecg/cases/${caseId}`, 'PUT', fixture)).status).toBe(200);
+            const revised = await call(learner.id, path, 'POST', { diagnosisId: diagnosis.id, submissionId: randomUUID() });
+            expect(await revised.json()).toMatchObject({ primaryCorrect: true, diagnosisImproved: false });
+        } finally {
+            for (const id of cases) await call(admin, `/ecg/cases/${id}`, 'DELETE');
+            await db.query('DELETE FROM responses WHERE user_id = $1', [learner.id]);
+            await db.query('DELETE FROM quiz_sessions WHERE user_id = $1', [learner.id]);
+            await db.query('DELETE FROM user_activity WHERE user_id = $1', [learner.id]);
+            await db.query('DELETE FROM users WHERE id = $1', [learner.id]);
+            if (questionId != null) await db.query('DELETE FROM questions WHERE id = $1', [questionId]);
+        }
+    });
+
     test('two authenticated players recover the final score and one settlement, then recover an interrupted match after restart', async () => {
         const { rows: [question] } = await db.query(`INSERT INTO questions
             (topic_id, question_type, type, question_text_en, question_text_hu, options, correct_answer, bloom_level, difficulty)

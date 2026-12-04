@@ -172,18 +172,22 @@ class _RoomWidgetState extends State<RoomWidget> with TickerProviderStateMixin {
               Navigator.pop(context);
               _startQuizSequence(name, slug);
             },
+            onReviewSelected: (name, slug, questionIds) {
+              Navigator.pop(context);
+              _startQuizSequence(name, slug, questionIds: questionIds);
+            },
           ),
         );
       },
     );
   }
 
-  Future<void> _startQuizSequence(String name, String slug) async {
+  Future<void> _startQuizSequence(String name, String slug, {List<int>? questionIds}) async {
     final auth = context.read<AuthProvider>();
     final owner = auth.user?.id;
     final session = auth.sessionRevision;
     if (owner == null) return;
-    final finished = await openRoomQuiz(context, name, slug, owner);
+    final finished = await openRoomQuiz(context, name, slug, owner, questionIds: questionIds);
     if (!mounted || !finished || auth.user?.id != owner || auth.sessionRevision != session) return;
     _centerRoom();
     final stats = context.read<StatsProvider>();
@@ -555,10 +559,22 @@ class _RoomWidgetState extends State<RoomWidget> with TickerProviderStateMixin {
 }
 
 /// Keep the loading view and the quiz on one route, including when a dialog covers it.
-Future<bool> openRoomQuiz(BuildContext context, String name, String slug, int owner) async {
+Future<bool> openRoomQuiz(BuildContext context, String name, String slug, int owner,
+    {List<int>? questionIds}) async {
   if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return false;
   final api = context.read<AuthProvider>().apiService;
   if (api.userId != owner) return false;
+  if (questionIds != null && questionIds.isNotEmpty) {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => QuizSessionScreen(
+        ownerId: owner,
+        systemName: name,
+        systemSlug: slug,
+        questionIds: questionIds,
+      ),
+    ));
+    return true;
+  }
   final selection = context.read<QuestionCacheService>().open(slug);
   Future<Map<String, dynamic>> load() async {
     selection.prefetch();

@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 @immutable
 class ECGEditorFormData {
   final String history;
+  final String historyEn;
+  final String historyHu;
   final String rhythmRegularity;
   final bool isSinus;
   final String conductionRatio;
@@ -29,6 +31,8 @@ class ECGEditorFormData {
 
   const ECGEditorFormData({
     this.history = '',
+    this.historyEn = '',
+    this.historyHu = '',
     this.rhythmRegularity = 'Regular',
     this.isSinus = true,
     this.conductionRatio = '1:1',
@@ -171,6 +175,8 @@ class ECGEditorFormData {
 
     return ECGEditorFormData(
       history: history,
+      historyEn: f['history_en'] is String ? f['history_en'] as String : '',
+      historyHu: f['history_hu'] is String ? f['history_hu'] as String : '',
       rhythmRegularity: rhythmRegularity,
       isSinus: isSinus,
       conductionRatio: conductionRatio,
@@ -216,6 +222,9 @@ class ECGEditorFormData {
       final old = original[target];
       result[target] = old is Map ? {...old, ...changes} : Map<String, dynamic>.from(next);
     }
+    for (final key in ['history_en', 'history_hu']) {
+      if (before.containsKey(key) && !after.containsKey(key)) result.remove(key);
+    }
     if (!includeManagement && original['management'] is Map) result.remove('management');
     return result;
   }
@@ -223,6 +232,8 @@ class ECGEditorFormData {
   Map<String, dynamic> toFindingsJson() {
     final findings = <String, dynamic>{
       'history': history,
+      if (historyEn.trim().isNotEmpty) 'history_en': historyEn,
+      if (historyHu.trim().isNotEmpty) 'history_hu': historyHu,
       'rhythm': {
         'regularity': rhythmRegularity,
         'sinus': isSinus,

@@ -7,6 +7,7 @@ const { admin } = require('../middleware/adminMiddleware');
 // Public/Student routes
 // Note: Diagnoses list is useful for the "Fast Forward" search
 router.get('/diagnoses', protect, ecgController.getDiagnoses);
+router.get('/continuation', protect, ecgController.getContinuation);
 
 // Cases
 router.get('/cases', protect, ecgController.getCases);

@@ -12,6 +12,14 @@ class ECGCase {
     final hu = diagnosisNameHu;
     return language == 'hu' && hu != null && hu.isNotEmpty ? hu : diagnosisName ?? '';
   }
+
+  String localizedHistory(String language) {
+    for (final key in ['history_$language', 'history', 'history_en', 'history_hu']) {
+      final value = findings[key];
+      if (value is String && value.trim().isNotEmpty) return value;
+    }
+    return '';
+  }
   final List<int> secondaryDiagnosesIds;
 
   ECGCase({

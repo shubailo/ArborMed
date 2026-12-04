@@ -145,5 +145,20 @@ void main() {
 
       expect(result.detailedReport['rate']?['isCorrect'], isTrue);
     });
+
+    test('only present reference findings support feedback, and a range is shown as a range', () {
+      final result = EcgGradingService.grade(
+        submission: const EcgSubmission(rate: '75', rhythmRegularity: 'Regular',
+          selectedDiagnosisId: 10, selectedSecondaryDiagnoses: [20]),
+        ecgCase: ECGCase(id: 1, diagnosisId: 10, imageUrl: '', difficulty: 'beginner',
+          findings: {'history': 'Fixture', 'rate': {'min': 70, 'max': 80}}),
+        duration: Duration.zero,
+        interactedSections: {},
+      );
+      expect(result.detailedReport.keys, ['rate']);
+      expect(result.detailedReport['rate'], containsPair('standard', '70–80'));
+      expect(result.detailedReport['rate'], containsPair('isCorrect', true));
+      expect(result.isSecondaryCorrect, isFalse);
+    });
   });
 }

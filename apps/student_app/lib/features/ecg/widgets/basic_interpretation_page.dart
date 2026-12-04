@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../theme/cozy_theme.dart';
 import '../providers/ecg_wizard_state.dart';
+import 'ecg_labels.dart';
 
 class BasicInterpretationPage extends StatelessWidget {
   final String rhythmRegularity;
@@ -81,6 +82,7 @@ class BasicInterpretationPage extends StatelessWidget {
   ) {
     final palette = CozyTheme.of(context);
     bool hasError = triedSubmit && value.isEmpty;
+    final hu = Localizations.localeOf(context).languageCode == 'hu';
 
     return InputDecorator(
       decoration: CozyTheme.inputDecoration(context, label).copyWith(
@@ -98,7 +100,7 @@ class BasicInterpretationPage extends StatelessWidget {
           value: value.isEmpty ? null : value,
           isExpanded: true,
           hint: Text(
-            "Select $label...",
+            hu ? 'Válassz' : 'Select',
             style: TextStyle(
               fontSize: 14,
               color: hasError
@@ -111,7 +113,7 @@ class BasicInterpretationPage extends StatelessWidget {
                 (r) => DropdownMenuItem(
                   value: r,
                   child: Text(
-                    r,
+                    ecgOptionLabel(r, hu),
                     style: const TextStyle(fontSize: 14),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -131,17 +133,18 @@ class BasicInterpretationPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CozyTheme.of(context);
+    final hu = Localizations.localeOf(context).languageCode == 'hu';
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        _buildSectionHeader(context, "1. Rhythm", Icons.show_chart),
+        _buildSectionHeader(context, ecgFindingLabel('rhythm', 'Rhythm', hu), Icons.show_chart),
         const SizedBox(height: 16),
         Row(
           children: [
             Expanded(
               child: _buildDropdown(
                 context,
-                "Regularity",
+                hu ? 'Szabályosság' : 'Regularity',
                 rhythmRegularity,
                 ECGWizardState.regularityOpts,
                 (v) {
@@ -153,12 +156,12 @@ class BasicInterpretationPage extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: CheckboxListTile(
-                title: const Text(
-                  "Sinus Rhythm?",
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                title: Text(
+                  ecgFindingLabel('sinus', 'Sinus rhythm', hu),
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                 ),
                 subtitle: Text(
-                  "P before QRS",
+                  hu ? 'P-hullám a QRS előtt' : 'P wave before QRS',
                   style: TextStyle(fontSize: 11, color: palette.textSecondary),
                 ),
                 value: isSinus,
@@ -177,7 +180,7 @@ class BasicInterpretationPage extends StatelessWidget {
         const SizedBox(height: 12),
         _buildDropdown(
           context,
-          "Conduction (e.g. 1:1)",
+          ecgFindingLabel('conduction', 'Conduction ratio', hu),
           conductionRatio,
           ECGWizardState.conductionOpts,
           (v) {
@@ -187,39 +190,39 @@ class BasicInterpretationPage extends StatelessWidget {
         ),
         const SizedBox(height: 32),
 
-        _buildSectionHeader(context, "2. Rate", Icons.timer),
+        _buildSectionHeader(context, ecgFindingLabel('rate', 'Heart rate', hu), Icons.timer),
         const SizedBox(height: 16),
         TextFormField(
           controller: rateController,
           keyboardType: TextInputType.number,
           decoration: CozyTheme.inputDecoration(
             context,
-            "Heart Rate (BPM)",
+            hu ? 'Szívfrekvencia (ütés/perc)' : 'Heart rate (bpm)',
           ).copyWith(prefixIcon: const Icon(Icons.favorite_border)),
           onChanged: (_) => onInteracted("rate"),
         ),
         const SizedBox(height: 32),
 
-        _buildSectionHeader(context, "3. Conduction", Icons.speed),
+        _buildSectionHeader(context, hu ? 'Átvezetés' : 'Conduction', Icons.speed),
         const SizedBox(height: 16),
         Row(
           children: [
             Expanded(
-              child: _buildDropdown(context, "PR Interval", prCategory, ECGWizardState.intervalOpts, (v) {
+              child: _buildDropdown(context, 'PR', prCategory, ECGWizardState.intervalOpts, (v) {
                 onPrCategoryChanged(v);
                 onInteracted("conduction");
               }),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _buildDropdown(context, "QRS Width", qrsCategory, ECGWizardState.intervalOpts, (v) {
+              child: _buildDropdown(context, 'QRS', qrsCategory, ECGWizardState.intervalOpts, (v) {
                 onQrsCategoryChanged(v);
                 onInteracted("conduction");
               }),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: _buildDropdown(context, "QT Interval", qtCategory, ECGWizardState.intervalOpts, (v) {
+              child: _buildDropdown(context, 'QT', qtCategory, ECGWizardState.intervalOpts, (v) {
                 onQtCategoryChanged(v);
                 onInteracted("conduction");
               }),
@@ -228,13 +231,13 @@ class BasicInterpretationPage extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         if (prCategory == 'Prolonged') ...[
-          _buildDropdown(context, "AV Block", avBlock, ECGWizardState.avBlocks, (v) {
+          _buildDropdown(context, ecgFindingLabel('av_block', 'AV block', hu), avBlock, ECGWizardState.avBlocks, (v) {
             onAvBlockChanged(v);
             onInteracted("conduction");
           }),
           const SizedBox(height: 12),
         ],
-        _buildDropdown(context, "SA Block", saBlock, ECGWizardState.saBlocks, (v) {
+        _buildDropdown(context, ecgFindingLabel('sa_block', 'SA block', hu), saBlock, ECGWizardState.saBlocks, (v) {
           onSaBlockChanged(v);
           onInteracted("conduction");
         }),

@@ -65,6 +65,47 @@ void main() {
   }
   Finder field(String label) => find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == label);
 
+  Future<void> interpret(
+    WidgetTester tester,
+    int diagnosis, {
+    bool hungarian = false,
+    List<int> secondary = const [],
+  }) async {
+    Future<void> nextStep() async {
+      await tester.tap(find.text(hungarian ? 'KÖVETKEZŐ LÉPÉS' : 'NEXT STEP'));
+      await tester.pumpAndSettle();
+    }
+
+    await nextStep();
+    tester.widget<BasicInterpretationPage>(find.byType(BasicInterpretationPage))
+      ..onRhythmRegularityChanged('Regular')
+      ..onConductionRatioChanged('1:1')
+      ..onPrCategoryChanged('Normal')
+      ..onQrsCategoryChanged('Normal')
+      ..onQtCategoryChanged('Normal')
+      ..rateController.text = '100';
+    await nextStep();
+    tester.widget<MorphologyPage>(find.byType(MorphologyPage))
+      ..onAxisChanged('Normal')
+      ..onPWaveMorphChanged('Normal')
+      ..onAtrialEnlargementChanged('None')
+      ..onHypertrophyChanged('None')
+      ..onBbbChanged('None')
+      ..onQWavesChanged('None')
+      ..onIschemiaChanged('None')
+      ..onTWaveChanged('Normal');
+    await nextStep();
+    final diagnosticPage =
+        tester.widget<DiagnosisManagementPage>(find.byType(DiagnosisManagementPage));
+    diagnosticPage.onDiagnosisSelected(diagnosis);
+    for (final id in secondary) {
+      diagnosticPage.onSecondaryDiagnosisAdded(id);
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(hungarian ? 'ELEMZÉS BEKÜLDÉSE' : 'SUBMIT ANALYSIS'));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('an in-flight ECG save keeps its form and route locked until the response arrives', (tester) async {
     final reply = Completer<Map<String, dynamic>>();
     api.onPut = (_, data) => reply.future;
@@ -88,6 +129,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved?['findings_json'], {...original, 'history':'Changed vignette'});
     expect(saved?['difficulty'], 'intermediate');
+  });
+
+  testWidgets('localized histories can be added and cleared independently', (tester) async {
+    final labels = await open(tester, ecgCase: ECGCase(
+      id: 88,
+      diagnosisId: 1,
+      imageUrl: '/uploads/ecg/case_001.png',
+      difficulty: 'beginner',
+      findings: {...original, 'history_en': 'English vignette'},
+    ));
+    expect(tester.widget<TextField>(field(labels.adminEcgHistoryEn)).controller!.text,
+        'English vignette');
+    await tester.enterText(field(labels.adminEcgHistoryEn), '');
+    await tester.enterText(field(labels.adminEcgHistoryHu), 'Magyar kórelőzmény');
+    await tester.tap(find.text(labels.adminEcgSaveCase));
+    await tester.pumpAndSettle();
+
+    expect(saved?['findings_json'], {...original, 'history_hu': 'Magyar kórelőzmény'});
+    final updatedCase = ECGCase.fromJson({'id': 88, ...saved!});
+    expect(updatedCase.localizedHistory('en'), 'Initial vignette');
+    expect(updatedCase.localizedHistory('hu'), 'Magyar kórelőzmény');
   });
 
   testWidgets('student practice uses the history, trace and diagnosis saved by an administrator', (tester) async {
@@ -148,44 +210,26 @@ void main() {
         ChangeNotifierProvider(create: (_) => ThemeService()),
         ChangeNotifierProvider.value(value: studentContent),
       ],
-      child: const MaterialApp(home: ECGPracticeScreen()),
+      child: const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: ECGPracticeScreen(),
+      ),
     ));
     await tester.pumpAndSettle();
 
     expect(find.text('Saved history'), findsOneWidget);
     expect(tester.widget<EcgImageViewer>(find.byType(EcgImageViewer)).imageUrl, updatedImage);
 
-    Future<void> nextStep() async {
-      await tester.tap(find.text('NEXT STEP'));
-      await tester.pumpAndSettle();
-    }
-
-    await nextStep();
-    tester.widget<BasicInterpretationPage>(find.byType(BasicInterpretationPage))
-      ..onRhythmRegularityChanged('Regular')
-      ..onConductionRatioChanged('1:1')
-      ..onPrCategoryChanged('Normal')
-      ..onQrsCategoryChanged('Normal')
-      ..onQtCategoryChanged('Normal')
-      ..rateController.text = '100';
-    await nextStep();
-    tester.widget<MorphologyPage>(find.byType(MorphologyPage))
-      ..onAxisChanged('Normal')
-      ..onPWaveMorphChanged('Normal')
-      ..onAtrialEnlargementChanged('None')
-      ..onHypertrophyChanged('None')
-      ..onBbbChanged('None')
-      ..onQWavesChanged('None')
-      ..onIschemiaChanged('None')
-      ..onTWaveChanged('Normal');
-    await nextStep();
-    tester.widget<DiagnosisManagementPage>(find.byType(DiagnosisManagementPage))
-        .onDiagnosisSelected(2);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('SUBMIT ANALYSIS'));
-    await tester.pumpAndSettle();
+    await interpret(tester, 2);
     expect(find.text('Correct Primary Diagnosis'), findsOneWidget);
     expect(find.text('D2 - Saved diagnosis'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Based on the primary diagnosis, steps completed and time.'),
+      120,
+    );
+    expect(find.text('Based on the primary diagnosis, steps completed and time.'),
+        findsOneWidget);
 
     listed = false;
     loadFails = true;
@@ -196,6 +240,90 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(find.text('No ECG cases available.'), findsOneWidget);
+  });
+
+  testWidgets('a Hungarian learner resumes a saved EKG case, retries it and continues to another case', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(430, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    const cases = [
+      {'id': 87, 'image_url': '', 'findings_json': {'history': 'New ECG case', 'history_hu': 'Új EKG-eset'}},
+      {'id': 88, 'image_url': '', 'secondary_diagnoses_ids': [3], 'findings_json': {
+        'history': 'Previous ECG case', 'history_hu': 'Korábbi EKG-eset',
+        'rhythm': {'regularity': 'Irregular'},
+        'rate': {'target': 80},
+        'axis': {'quadrant': 'Left Deviation'},
+        'st_t': {'t_wave': 'Inverted'},
+      }},
+    ];
+    api.onGet = (route) async => switch (route) {
+      '/ecg/cases' => cases,
+      '/ecg/continuation' => {'caseId': 88, 'review': true},
+      _ => [
+        {'id': 1, 'code': 'D1', 'name_en': 'First diagnosis', 'name_hu': 'Első diagnózis'},
+        {'id': 2, 'code': 'D2', 'name_en': 'Second diagnosis', 'name_hu': 'Második diagnózis'},
+        {'id': 3, 'code': 'D3', 'name_en': 'Expected secondary', 'name_hu': 'Elvárt másodlagos diagnózis'},
+        {'id': 4, 'code': 'D4', 'name_en': 'Unexpected secondary', 'name_hu': 'Téves másodlagos diagnózis'},
+      ],
+    };
+    final submissions = <String>[];
+    api.onPost = (route, payload) async {
+      expect(route, '/ecg/cases/88/interpretations');
+      submissions.add(payload['submissionId'] as String);
+      final primaryCorrect = payload['diagnosisId'] == 2;
+      final secondaryIds = payload['secondaryDiagnosisIds'] as List;
+      final secondaryCorrect = secondaryIds.length == 1 && secondaryIds.single == 3;
+      final correct = primaryCorrect && secondaryCorrect;
+      return {
+        'case': {...cases.last, 'diagnosis_id': 2},
+        'primaryCorrect': primaryCorrect,
+        'secondaryCorrect': secondaryCorrect,
+        'diagnosisImproved': correct,
+        'continuation': {'caseId': correct ? 87 : 88, 'review': !correct},
+      };
+    };
+
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => ThemeService()),
+        ChangeNotifierProvider.value(value: provider),
+      ],
+      child: const MaterialApp(
+        locale: Locale('hu'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: ECGPracticeScreen(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('EKG-eset ismétlése'), findsOneWidget);
+    expect(find.text('Korábbi EKG-eset'), findsOneWidget);
+    final strings = AppLocalizations.of(tester.element(find.byType(ECGPracticeScreen)))!;
+
+    Future<void> follow(String button) async {
+      await tester.tap(find.text(button));
+      await tester.pumpAndSettle();
+    }
+
+    await interpret(tester, 1, hungarian: true, secondary: [4]);
+    expect(find.text('Helytelen elsődleges diagnózis'), findsOneWidget);
+    expect(find.text(strings.ecgReferenceDiagnosis('D2 - Második diagnózis')), findsOneWidget);
+    expect(find.text(strings.ecgSelectedDiagnosis('D1 - Első diagnózis')), findsOneWidget);
+    expect(find.text(strings.ecgMissingSecondary('D3 - Elvárt másodlagos diagnózis')), findsOneWidget);
+    expect(find.text(strings.ecgExtraSecondary('D4 - Téves másodlagos diagnózis')), findsOneWidget);
+    expect(find.text(strings.ecgFindingsToReview), findsOneWidget);
+    expect(find.text('• T-hullám'), findsOneWidget);
+    await follow(strings.ecgRetryCase);
+    expect(find.text('Korábbi EKG-eset'), findsOneWidget);
+    await interpret(tester, 2, hungarian: true, secondary: [3]);
+    expect(find.text('Helyes elsődleges diagnózis'), findsOneWidget);
+    expect(find.text(strings.ecgDiagnosisImproved), findsOneWidget);
+    expect(find.text(strings.ecgSecondaryCorrect), findsOneWidget);
+    expect(find.text('• T-hullám'), findsOneWidget);
+    await follow(strings.ecgStartNextCase);
+    expect(find.text('Új EKG-eset'), findsOneWidget);
+    expect(submissions.toSet(), hasLength(2));
   });
 
   testWidgets('the editor displays the stored legacy dropdown value', (tester) async {

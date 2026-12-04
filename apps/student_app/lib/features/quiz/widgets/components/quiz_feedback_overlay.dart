@@ -4,7 +4,9 @@ import 'package:arbor_med/features/quiz/providers/quiz_controller.dart';
 import 'package:provider/provider.dart';
 
 class QuizFeedbackOverlay extends StatelessWidget {
-  const QuizFeedbackOverlay({super.key});
+  const QuizFeedbackOverlay({super.key, this.onFinish});
+
+  final VoidCallback? onFinish;
 
   @override
   Widget build(BuildContext context) {
@@ -52,6 +54,7 @@ class QuizFeedbackOverlay extends StatelessWidget {
                         controller.loadNextQuestion();
                       }
                     },
+                    onFinish: onFinish,
                     questionId: question['id'],
                   ),
                 ],

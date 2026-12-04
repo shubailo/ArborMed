@@ -85,7 +85,7 @@ describe('ecgController', () => {
                     diagnosis_id: 1,
                     diagnosis_code: 'AFIB',
                     diagnosis_name: 'Atrial Fibrillation',
-                    findings_json: { history: 'History', rhythm: 'key' }, secondary_diagnoses_ids: [9],
+                    findings_json: { history: 'History', history_hu: 'Kórelőzmény', rhythm: 'key' }, secondary_diagnoses_ids: [9],
                     difficulty: 'beginner',
                     image_url: '/uploads/ecg/case_001.png'
                 }
@@ -98,7 +98,7 @@ describe('ecgController', () => {
             const output = res.json.mock.calls[0][0];
             expect(output).toHaveLength(1);
             expect(output[0].id).toBe(10);
-            expect(output[0].findings_json).toEqual({ history: 'History' });
+            expect(output[0].findings_json).toEqual({ history: 'History', history_hu: 'Kórelőzmény' });
             expect(output[0].secondary_diagnoses_ids).toBeUndefined();
             expect(output[0].diagnosis_id).toBeUndefined();
             expect(output[0].diagnosis_code).toBeUndefined(); // Stripped

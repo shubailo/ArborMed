@@ -14,6 +14,7 @@ const draft = {id: 5, question_type: 'multiple_choice', options:{en:['red','blue
 let req, res, next;
 beforeEach(() => {
   jest.resetAllMocks();
+  db.query.mockResolvedValue({rows:[]});
   req = {params:{id:5}, path:'/questions/5', user:{id:17}, body:{}, query:{}};
   res = {json:jest.fn(), status:jest.fn().mockReturnThis()};
   next = jest.fn();
@@ -43,7 +44,7 @@ test('a missing topic and an exhausted selection have distinct responses', async
   req.query = {topic:'renal', exclude:'1,invalid, 2'};
   engine.getChallenge.mockResolvedValue(null);
   await quiz.getNextQuestion(req, res, next);
-  expect(engine.getChallenge).toHaveBeenCalledWith(17, 'renal', [1,2]);
+  expect(engine.getChallenge).toHaveBeenCalledWith(17, 'renal', [1,2], null, null);
   expect(next).toHaveBeenLastCalledWith(expect.objectContaining({statusCode:404}));
   expect(res.json).not.toHaveBeenCalled();
 });
@@ -106,5 +107,5 @@ test('validates practice IDs and parses repeated exclusions without sending inva
   req.query = {topic:' renal ', exclude:['7,8','2147483648,9oops,10']};
   engine.getChallenge.mockResolvedValue(null);
   await quiz.getNextQuestion(req, res, next);
-  expect(engine.getChallenge).toHaveBeenCalledWith(17,'renal',[7,8,10]);
+  expect(engine.getChallenge).toHaveBeenCalledWith(17,'renal',[7,8,10], null, null);
 });

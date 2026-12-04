@@ -2003,8 +2003,20 @@ abstract class AppLocalizations {
   /// No description provided for @adminEcgSignalmentHistory.
   ///
   /// In en, this message translates to:
-  /// **'Patient Signalment / History'**
+  /// **'Shared patient history'**
   String get adminEcgSignalmentHistory;
+
+  /// No description provided for @adminEcgHistoryEn.
+  ///
+  /// In en, this message translates to:
+  /// **'Patient history in English'**
+  String get adminEcgHistoryEn;
+
+  /// No description provided for @adminEcgHistoryHu.
+  ///
+  /// In en, this message translates to:
+  /// **'Patient history in Hungarian'**
+  String get adminEcgHistoryHu;
 
   /// No description provided for @adminEcgHistoryHint.
   ///
@@ -3589,6 +3601,330 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This review belonged to your previous login.'**
   String get quizReviewSessionEnded;
+
+  /// No description provided for @quizFinishPractice.
+  ///
+  /// In en, this message translates to:
+  /// **'Finish and see results'**
+  String get quizFinishPractice;
+
+  /// No description provided for @quizPracticeResults.
+  ///
+  /// In en, this message translates to:
+  /// **'Practice results'**
+  String get quizPracticeResults;
+
+  /// No description provided for @quizLevelProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Level progress'**
+  String get quizLevelProgress;
+
+  /// No description provided for @quizPracticeCorrect.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} correct'**
+  String quizPracticeCorrect(int count);
+
+  /// No description provided for @quizReviewPracticeCorrect.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} correct on retry'**
+  String quizReviewPracticeCorrect(int count);
+
+  /// No description provided for @quizPracticeIncorrect.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} incorrect'**
+  String quizPracticeIncorrect(int count);
+
+  /// No description provided for @quizPracticePending.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{One answer is waiting to sync.} other{{count} answers are waiting to sync.}}'**
+  String quizPracticePending(int count);
+
+  /// No description provided for @quizPracticeRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{One answer could not be graded.} other{{count} answers could not be graded.}}'**
+  String quizPracticeRejected(int count);
+
+  /// No description provided for @quizQuestionsToReview.
+  ///
+  /// In en, this message translates to:
+  /// **'Questions to revisit'**
+  String get quizQuestionsToReview;
+
+  /// No description provided for @quizPracticeQuestionNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Question {number}'**
+  String quizPracticeQuestionNumber(int number);
+
+  /// No description provided for @quizRetryMissedQuestions.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry missed questions'**
+  String get quizRetryMissedQuestions;
+
+  /// No description provided for @quizContinueTopicPractice.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep practicing this topic'**
+  String get quizContinueTopicPractice;
+
+  /// No description provided for @quizBloomCurrentLevel.
+  ///
+  /// In en, this message translates to:
+  /// **'Current practice level: {level}'**
+  String quizBloomCurrentLevel(int level);
+
+  /// No description provided for @quizBloomPromoted.
+  ///
+  /// In en, this message translates to:
+  /// **'You earned 20 net points on different questions and moved up a level.'**
+  String get quizBloomPromoted;
+
+  /// No description provided for @quizBloomDemoted.
+  ///
+  /// In en, this message translates to:
+  /// **'You missed three assessment questions in a row and moved down a level.'**
+  String get quizBloomDemoted;
+
+  /// No description provided for @quizBloomFoundationReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Review the foundations of {subtopic} based on the questions you missed.'**
+  String quizBloomFoundationReason(String subtopic);
+
+  /// No description provided for @quizBloomExhausted.
+  ///
+  /// In en, this message translates to:
+  /// **'You’ve used all the assessment questions at this level. You can still review the material.'**
+  String get quizBloomExhausted;
+
+  /// No description provided for @quizBloomHigherUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'You reached 20 points. The next level needs assessment questions before you can move up.'**
+  String get quizBloomHigherUnavailable;
+
+  /// No description provided for @quizBloomHigherReady.
+  ///
+  /// In en, this message translates to:
+  /// **'The next level is ready. Submit a review answer to continue with the 20 points you already earned.'**
+  String get quizBloomHigherReady;
+
+  /// No description provided for @quizBloomFoundationUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Practice questions for this subtopic are still needed. You can review the available material for the topic.'**
+  String get quizBloomFoundationUnavailable;
+
+  /// No description provided for @quizBloomStartFoundation.
+  ///
+  /// In en, this message translates to:
+  /// **'Practice the foundations'**
+  String get quizBloomStartFoundation;
+
+  /// No description provided for @quizBloomStartReview.
+  ///
+  /// In en, this message translates to:
+  /// **'Review this material'**
+  String get quizBloomStartReview;
+
+  /// No description provided for @quizBloomResumeAssessment.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue level practice'**
+  String get quizBloomResumeAssessment;
+
+  /// No description provided for @quizReturnToRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to room'**
+  String get quizReturnToRoom;
+
+  /// No description provided for @ecgReviewCaseTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'ECG case review'**
+  String get ecgReviewCaseTitle;
+
+  /// No description provided for @ecgReviewRecommended.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry a case with a missed diagnosis.'**
+  String get ecgReviewRecommended;
+
+  /// No description provided for @ecgNextRecommended.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply what you learned in the next ECG case.'**
+  String get ecgNextRecommended;
+
+  /// No description provided for @ecgRetryCase.
+  ///
+  /// In en, this message translates to:
+  /// **'Start recommended review'**
+  String get ecgRetryCase;
+
+  /// No description provided for @ecgStartNextCase.
+  ///
+  /// In en, this message translates to:
+  /// **'Start next case'**
+  String get ecgStartNextCase;
+
+  /// No description provided for @ecgDiagnosisImproved.
+  ///
+  /// In en, this message translates to:
+  /// **'You corrected the diagnosis on this attempt.'**
+  String get ecgDiagnosisImproved;
+
+  /// No description provided for @ecgFindingsCorrect.
+  ///
+  /// In en, this message translates to:
+  /// **'{correct} of {total} findings correct'**
+  String ecgFindingsCorrect(int correct, int total);
+
+  /// No description provided for @ecgFindingsToReview.
+  ///
+  /// In en, this message translates to:
+  /// **'Findings to revisit'**
+  String get ecgFindingsToReview;
+
+  /// No description provided for @ecgReferenceDiagnosis.
+  ///
+  /// In en, this message translates to:
+  /// **'Reference diagnosis · {diagnosis}'**
+  String ecgReferenceDiagnosis(String diagnosis);
+
+  /// No description provided for @ecgSelectedDiagnosis.
+  ///
+  /// In en, this message translates to:
+  /// **'Your diagnosis was {diagnosis}.'**
+  String ecgSelectedDiagnosis(String diagnosis);
+
+  /// No description provided for @ecgDifferentDiagnosis.
+  ///
+  /// In en, this message translates to:
+  /// **'You suggested a different diagnosis.'**
+  String get ecgDifferentDiagnosis;
+
+  /// No description provided for @ecgUnknownDiagnosis.
+  ///
+  /// In en, this message translates to:
+  /// **'Diagnosis #{id}'**
+  String ecgUnknownDiagnosis(int id);
+
+  /// No description provided for @ecgSecondaryCorrect.
+  ///
+  /// In en, this message translates to:
+  /// **'Secondary diagnoses correct'**
+  String get ecgSecondaryCorrect;
+
+  /// No description provided for @ecgSecondaryIncorrect.
+  ///
+  /// In en, this message translates to:
+  /// **'Secondary diagnoses need review'**
+  String get ecgSecondaryIncorrect;
+
+  /// No description provided for @ecgMissingSecondary.
+  ///
+  /// In en, this message translates to:
+  /// **'Missed diagnosis · {diagnosis}'**
+  String ecgMissingSecondary(String diagnosis);
+
+  /// No description provided for @ecgExtraSecondary.
+  ///
+  /// In en, this message translates to:
+  /// **'Unexpected diagnosis · {diagnosis}'**
+  String ecgExtraSecondary(String diagnosis);
+
+  /// No description provided for @ecgPracticeScore.
+  ///
+  /// In en, this message translates to:
+  /// **'Practice score {score} of 5'**
+  String ecgPracticeScore(int score);
+
+  /// No description provided for @ecgPracticeScoreCriteria.
+  ///
+  /// In en, this message translates to:
+  /// **'Based on the primary diagnosis, steps completed and time.'**
+  String get ecgPracticeScoreCriteria;
+
+  /// No description provided for @ecgPracticeTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Time spent {seconds}s'**
+  String ecgPracticeTime(int seconds);
+
+  /// No description provided for @ecgStepsSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Some interpretation steps were skipped.'**
+  String get ecgStepsSkipped;
+
+  /// No description provided for @ecgNoFindingsComparison.
+  ///
+  /// In en, this message translates to:
+  /// **'There are no reference findings to compare with your interpretation.'**
+  String get ecgNoFindingsComparison;
+
+  /// No description provided for @quizContinuationRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry loading the quiz recommendation'**
+  String get quizContinuationRetry;
+
+  /// No description provided for @ecgContinuationRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry loading the ECG recommendation'**
+  String get ecgContinuationRetry;
+
+  /// No description provided for @quizCheckingRecommendation.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking what to review…'**
+  String get quizCheckingRecommendation;
+
+  /// No description provided for @quizPracticeMissedThisRound.
+  ///
+  /// In en, this message translates to:
+  /// **'Questions missed this round'**
+  String get quizPracticeMissedThisRound;
+
+  /// No description provided for @quizEarlierQuestionsToReview.
+  ///
+  /// In en, this message translates to:
+  /// **'There are missed questions from earlier practice to review.'**
+  String get quizEarlierQuestionsToReview;
+
+  /// No description provided for @quizRecommendationReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Review {topic} · {count, plural, one{one missed question} other{{count} missed questions}}'**
+  String quizRecommendationReason(String topic, int count);
+
+  /// No description provided for @quizRelatedEcgReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Use this ECG case to practice {topic}.'**
+  String quizRelatedEcgReason(String topic);
+
+  /// No description provided for @quizStartRelatedEcg.
+  ///
+  /// In en, this message translates to:
+  /// **'Start ECG case'**
+  String get quizStartRelatedEcg;
+
+  /// No description provided for @quizRelatedEcgUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The recommended ECG case is unavailable.'**
+  String get quizRelatedEcgUnavailable;
 }
 
 class _AppLocalizationsDelegate

@@ -1,6 +1,9 @@
 const db = require('../config/db');
 const AppError = require('../utils/AppError');
 const catchAsync = require('../utils/catchAsync');
+const { withTransaction } = require('../utils/dbHelpers');
+const { positiveId } = require('../utils/quizIds');
+const { isDeepStrictEqual } = require('node:util');
 
 const fs = require('fs');
 const path = require('path');
@@ -93,50 +96,143 @@ exports.getCases = catchAsync(async (req, res, _next) => {
 
 function presentCase(row, role) {
     if (role === 'admin') return row;
-    const history = row.findings_json?.history;
+    const history = {};
+    for (const key of ['history', 'history_en', 'history_hu']) {
+        const value = row.findings_json?.[key];
+        if (typeof value === 'string' && value.trim()) history[key] = value;
+    }
     return {
         id: row.id, image_url: row.image_url, difficulty: row.difficulty,
-        findings_json: history ? { history } : {},
+        findings_json: history,
     };
+}
+
+async function queryCase(client, id, lock = false) {
+    const result = await client.query(`
+            SELECT c.*, d.code AS diagnosis_code, d.name_en AS diagnosis_name, d.name_hu AS diagnosis_name_hu, d.description_en, d.description_hu
+            FROM ecg_cases c JOIN ecg_diagnoses d ON c.diagnosis_id = d.id
+            WHERE c.id = $1 ${lock ? 'FOR SHARE OF c' : ''}
+        `, [id]);
+    return result.rows[0];
 }
 
 async function findCase(id) {
     try {
-        const result = await db.query(`
-            SELECT c.*, d.code AS diagnosis_code, d.name_en AS diagnosis_name, d.name_hu AS diagnosis_name_hu, d.description_en, d.description_hu
-            FROM ecg_cases c JOIN ecg_diagnoses d ON c.diagnosis_id = d.id
-            WHERE c.id = $1
-        `, [id]);
-        return result.rows[0];
+        return { row: await queryCase(db, id) };
     } catch (err) {
         if (process.env.NODE_ENV !== 'development' || !fs.existsSync(LOCAL_CASES_PATH)) throw err;
         const raw = JSON.parse(await fs.promises.readFile(LOCAL_CASES_PATH, 'utf8'));
         const row = raw.cases?.find((item, i) => (item.case_number || i + 1) === Number(id));
-        if (!row) return undefined;
+        if (!row) return {};
         const diagnosis = raw.diagnoses.findIndex(item => item.code === row.diagnosis_code);
-        return { ...row, id: Number(id), diagnosis_id: diagnosis + 1 };
+        return { row: { ...row, id: Number(id), diagnosis_id: diagnosis + 1 }, localFixture: true };
     }
 }
 
 exports.getCaseById = catchAsync(async (req, res, next) => {
-    const row = await findCase(req.params.id);
+    const { row } = await findCase(req.params.id);
     if (!row) return next(new AppError('Case not found', 404));
     res.json(presentCase(row, req.user.role));
 });
 
-// In self-directed practice, release the detailed rubric after a diagnosis has been submitted.
-exports.submitInterpretation = catchAsync(async (req, res, next) => {
-    const { diagnosisId, secondaryDiagnosisIds = [] } = req.body;
-    if (!Number.isSafeInteger(diagnosisId) || diagnosisId < 1 || !Array.isArray(secondaryDiagnosisIds) ||
-        !secondaryDiagnosisIds.every(id => Number.isSafeInteger(id) && id > 0)) {
-        return next(new AppError('Select a valid diagnosis', 400));
-    }
-    const row = await findCase(req.params.id);
-    if (!row) return next(new AppError('Case not found', 404));
+// Text edits do not invalidate a diagnosis, but a change to the grading key does.
+const recordedSecondary = `COALESCE(NULLIF(a.receipt #> '{case,secondary_diagnoses_ids}', 'null'::jsonb), '[]'::jsonb)`;
+const currentDiagnosisKey = `
+  a.receipt #> '{case,diagnosis_id}' = to_jsonb(c.diagnosis_id)
+  AND ${recordedSecondary} @> to_jsonb(COALESCE(c.secondary_diagnoses_ids, '{}'))
+  AND ${recordedSecondary} <@ to_jsonb(COALESCE(c.secondary_diagnoses_ids, '{}'))
+`;
+
+async function practiceContinuation(client, userId) {
+    const { rows: [choice] } = await client.query(`
+      WITH latest AS (
+        SELECT DISTINCT ON (a.case_id) a.id, a.case_id,
+          CASE WHEN ${currentDiagnosisKey} THEN a.diagnosis_correct END AS diagnosis_correct
+        FROM ecg_practice_attempts a JOIN ecg_cases c ON c.id = a.case_id
+        WHERE a.user_id = $1
+        ORDER BY a.case_id, a.id DESC
+      )
+      SELECT c.id AS "caseId", (p.diagnosis_correct IS FALSE) AS review
+      FROM ecg_cases c LEFT JOIN latest p ON p.case_id = c.id
+      WHERE EXISTS (SELECT 1 FROM latest)
+      ORDER BY CASE WHEN p.diagnosis_correct IS FALSE THEN 0
+                    WHEN p.id IS NOT NULL AND p.diagnosis_correct IS NULL THEN 1
+                    WHEN p.id IS NULL THEN 2 ELSE 3 END,
+        CASE WHEN p.diagnosis_correct IS FALSE THEN p.id END DESC,
+        CASE WHEN p.diagnosis_correct IS TRUE THEN p.id END ASC,
+        c.id
+      LIMIT 1
+    `, [userId]);
+    return choice ?? null;
+}
+
+exports.getContinuation = catchAsync(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await practiceContinuation(db, req.user.id));
+});
+
+function gradeDiagnosis(row, diagnosisId, secondaryDiagnosisIds) {
     const expected = new Set(row.secondary_diagnoses_ids || []);
     const selected = new Set(secondaryDiagnosisIds);
     const secondaryCorrect = expected.size === selected.size && [...expected].every(id => selected.has(id));
-    res.json({ case: row, primaryCorrect: diagnosisId === row.diagnosis_id, secondaryCorrect });
+    return { case: row, primaryCorrect: diagnosisId === row.diagnosis_id, secondaryCorrect };
+}
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// In self-directed practice, release the detailed rubric after a diagnosis has been submitted.
+exports.submitInterpretation = catchAsync(async (req, res) => {
+    const { diagnosisId, secondaryDiagnosisIds = [], submissionId } = req.body ?? {};
+    if (!Number.isInteger(diagnosisId) || positiveId(diagnosisId) === null || !Array.isArray(secondaryDiagnosisIds) ||
+        !secondaryDiagnosisIds.every(id => Number.isInteger(id) && positiveId(id) !== null)) {
+        throw new AppError('Select a valid diagnosis', 400);
+    }
+    if (submissionId !== undefined && (typeof submissionId !== 'string' || !uuid.test(submissionId))) {
+        throw new AppError('A valid submission ID is required', 400);
+    }
+    const caseId = positiveId(req.params.id);
+    if (caseId === null) throw new AppError('Invalid ECG case ID', 400);
+    // Older clients and development fixtures still receive the same grading response.
+    if (submissionId === undefined || process.env.NODE_ENV === 'development') {
+        const { row, localFixture } = await findCase(caseId);
+        if (!row) throw new AppError('Case not found', 404);
+        if (submissionId === undefined || localFixture) {
+            return res.json(gradeDiagnosis(row, diagnosisId, secondaryDiagnosisIds));
+        }
+    }
+
+    const userId = req.user.id;
+    const input = { diagnosisId, secondaryDiagnosisIds: [...new Set(secondaryDiagnosisIds)].sort((a, b) => a - b) };
+    const result = await withTransaction(async client => {
+        await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
+        const { rows: [saved] } = await client.query(`
+          SELECT case_id, input, receipt FROM ecg_practice_attempts WHERE user_id = $1 AND submission_id = $2
+        `, [userId, submissionId]);
+        let receipt;
+        if (saved) {
+            if (saved.case_id !== caseId || !isDeepStrictEqual(saved.input, input)) {
+                throw new AppError('Submission ID already used for a different interpretation', 409);
+            }
+            receipt = saved.receipt;
+        } else {
+            const row = await queryCase(client, caseId, true);
+            if (!row) throw new AppError('Case not found', 404);
+            const grade = gradeDiagnosis(row, diagnosisId, secondaryDiagnosisIds);
+            const { rows: [previous] } = await client.query(`
+              SELECT CASE WHEN ${currentDiagnosisKey} THEN a.diagnosis_correct END AS diagnosis_correct
+              FROM ecg_practice_attempts a JOIN ecg_cases c ON c.id = a.case_id
+              WHERE a.user_id = $1 AND a.case_id = $2 ORDER BY a.id DESC LIMIT 1
+            `, [userId, caseId]);
+            const correct = grade.primaryCorrect && grade.secondaryCorrect;
+            receipt = { ...grade, diagnosisImproved: correct && previous?.diagnosis_correct === false };
+            await client.query(`
+              INSERT INTO ecg_practice_attempts (user_id, case_id, submission_id, input, receipt, diagnosis_correct)
+              VALUES ($1, $2, $3, $4, $5, $6)
+            `, [userId, caseId, submissionId, input, receipt, correct]);
+        }
+        return { ...receipt, continuation: await practiceContinuation(client, userId) };
+    });
+    res.json(result);
 });
 
 async function validateCase(body) {

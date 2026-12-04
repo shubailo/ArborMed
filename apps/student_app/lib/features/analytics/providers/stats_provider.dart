@@ -9,6 +9,8 @@ import 'package:arbor_med/features/analytics/models/subject_mastery.dart';
 import 'package:arbor_med/features/analytics/models/quote.dart';
 import 'package:arbor_med/features/analytics/models/activity_data.dart';
 import '../../quiz/models/smart_review_item.dart';
+import '../../quiz/models/quiz_learning_path.dart';
+import '../../ecg/models/ecg_continuation.dart';
 import 'package:arbor_med/features/analytics/models/readiness.dart';
 
 // Re-export student models for convenient consumption
@@ -33,6 +35,7 @@ enum SubjectQuizState { initial, loading, loaded, empty, error }
 /// - [TopicProvider] for topic management
 /// - [AdminContentProvider] for quotes/images/translation
 class StatsProvider with ChangeNotifier {
+  static const _continuationTimeout = Duration(seconds: 4);
   final AuthProvider authProvider;
 
   StatsProvider(this.authProvider)
@@ -80,6 +83,10 @@ class StatsProvider with ChangeNotifier {
   List<SmartReviewItem> _smartReview = [];
   ReadinessScore? _readiness;
   Quote? _currentQuote;
+  final _quizContinuations = <String, QuizContinuation?>{};
+  EcgContinuation? _ecgContinuation;
+  final _quizContinuationStates = <String, ReviewLoadState>{};
+  ReviewLoadState _ecgContinuationState = ReviewLoadState.initial;
 
   final Map<String, List<Map<String, dynamic>>> _sectionMastery = {};
   final Map<String, SubjectQuizState> _sectionStates = {};
@@ -90,6 +97,11 @@ class StatsProvider with ChangeNotifier {
   List<SmartReviewItem> get smartReview => _smartReview;
   ReadinessScore? get readiness => _readiness;
   Quote? get currentQuote => _currentQuote;
+  QuizContinuation? quizContinuation(String topic) => _quizContinuations[topic];
+  EcgContinuation? get ecgContinuation => _ecgContinuation;
+  ReviewLoadState quizContinuationState(String topic) =>
+      _quizContinuationStates[topic] ?? ReviewLoadState.initial;
+  ReviewLoadState get ecgContinuationState => _ecgContinuationState;
   Map<String, List<Map<String, dynamic>>> get sectionMastery => _sectionMastery;
   Map<String, SubjectQuizState> get sectionStates => _sectionStates;
 
@@ -102,7 +114,8 @@ class StatsProvider with ChangeNotifier {
       _today == _date(DateTime.now()) ? _todayCount : 0;
 
   Future<void> _read(String key, String endpoint, void Function(dynamic) apply,
-      {VoidCallback? start, VoidCallback? failed, VoidCallback? finish}) async {
+      {VoidCallback? start, VoidCallback? failed, VoidCallback? finish,
+      Duration? timeout}) async {
     final token = _begin(key);
     if (token == null) return;
     if (start != null) {
@@ -110,7 +123,8 @@ class StatsProvider with ChangeNotifier {
       notifyListeners();
     }
     try {
-      final data = await apiService.get(endpoint);
+      final request = apiService.get(endpoint);
+      final data = await (timeout == null ? request : request.timeout(timeout));
       if (_requests[key] == token) apply(data);
     } catch (e) {
       if (_requests[key] == token) {
@@ -137,6 +151,42 @@ class StatsProvider with ChangeNotifier {
       },
       failed: () => _summaryFailed = true,
       finish: () => _isLoading = false);
+
+  Future<void> fetchQuizContinuation(String topic) => _read(
+        'quizContinuation/$topic',
+        ApiEndpoints.quizContinuation(topic),
+        (data) {
+          _quizContinuations[topic] = data == null
+              ? null
+              : QuizContinuation.fromJson(data as Map<String, dynamic>);
+          _quizContinuationStates[topic] = ReviewLoadState.ready;
+        },
+        start: () => _quizContinuationStates[topic] = ReviewLoadState.loading,
+        failed: () {
+          _quizContinuations.remove(topic);
+          _quizContinuationStates[topic] = ReviewLoadState.error;
+        },
+        timeout: _continuationTimeout,
+      );
+
+  Future<void> fetchEcgContinuation() => _read(
+        'ecgContinuation',
+        ApiEndpoints.ecgContinuation,
+        (data) {
+          final continuation = EcgContinuation.fromJson(data);
+          if (data != null && continuation == null) {
+            throw const FormatException('Invalid ECG continuation');
+          }
+          _ecgContinuation = continuation;
+          _ecgContinuationState = ReviewLoadState.ready;
+        },
+        start: () => _ecgContinuationState = ReviewLoadState.loading,
+        failed: () {
+          _ecgContinuation = null;
+          _ecgContinuationState = ReviewLoadState.error;
+        },
+        timeout: _continuationTimeout,
+      );
 
   Future<void> preFetchData() async {
     await Future.wait([
@@ -287,6 +337,10 @@ class StatsProvider with ChangeNotifier {
     _activity = [];
     _isLoading = false;
     _currentQuote = null;
+    _quizContinuations.clear();
+    _ecgContinuation = null;
+    _quizContinuationStates.clear();
+    _ecgContinuationState = ReviewLoadState.initial;
     _smartReview = [];
     _readiness = null;
     _sectionMastery.clear();

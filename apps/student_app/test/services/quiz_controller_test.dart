@@ -62,13 +62,13 @@ void main() {
     await database.close();
   });
 
-  QuizController buildController({Map<String, dynamic>? initialData, List<int>? review}) {
+  QuizController buildController({Map<String, dynamic>? initialData, List<int>? review, String topic = 'cardiology'}) {
     return QuizController(
       apiService: mockApiService,
       cacheService: cache,
       db: database,
       queue: queue,
-      systemSlug: 'cardiology',
+      systemSlug: topic,
       systemName: 'Cardiology',
       userId: 1,
       initialQuestion: initialData,
@@ -77,6 +77,35 @@ void main() {
   }
 
   group('QuizController', () {
+    test('an earlier queued Bloom result cannot roll back a newer question snapshot', () async {
+      const topic = 'renal-system';
+      final question = {'id': 7, 'question_type': 'single_choice', 'options': ['A', 'B'], 'correct_answer': 'A',
+        'topic_slug': '$topic-filtration', 'progressTopicSlug': topic, 'progressResponseId': '12',
+        'currentBloom': 1, 'streakProgress': 0.9, 'bloomAssessmentToken': 'issued-by-server'};
+      when(mockApiService.get(any)).thenAnswer((_) async => {...question, 'id': 8,
+        'progressResponseId': '21', 'currentBloom': 2, 'streakProgress': 0.1});
+      when(mockApiService.post('/quiz/answer', any)).thenThrow(const NetworkException());
+      controller = buildController(initialData: question, topic: topic);
+      controller.selectAnswer('A');
+      await controller.submitAnswer();
+      expect(controller.state.isAwaitingReceipt, true);
+      expect(controller.state.levelProgress, 0.9);
+      await controller.loadNextQuestion();
+      expect(controller.state.currentBloomLevel, 2);
+      expect(controller.state.levelProgress, 0.1);
+      when(mockApiService.post('/quiz/answer', any)).thenAnswer((call) async {
+        final payload = call.positionalArguments[1] as Map;
+        expect(payload['bloomAssessmentToken'], 'issued-by-server');
+        return {'submissionId': payload['submissionId'], 'isCorrect': true, 'responseId': '13',
+          'topicSlug': topic, 'currentBloom': 1, 'streakProgress': 0.95};
+      });
+      final acknowledged = queue.receipts.first;
+      await queue.flush();
+      expect((await acknowledged)['responseId'], '13');
+      expect(controller.state.currentBloomLevel, 2);
+      expect(controller.state.levelProgress, 0.1);
+    });
+
     test('legacy practice type survives normalization and canonical type takes precedence', () {
       controller = buildController(initialData: {'id': 1, 'type': 'true_false'});
       expect(controller.state.currentQuestion?['question_type'], 'true_false');

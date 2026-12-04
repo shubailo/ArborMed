@@ -3,6 +3,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { positiveId } = require('../utils/quizIds');
 const { createHash } = require('node:crypto');
 const pedagogicalEngine = require('../services/pedagogicalEngine');
+const bloomProgression = require('../services/bloomProgression');
 const questionTypeRegistry = require('../services/questionTypes/registry');
 const gradeableQuestion = require('../services/questionTypes/gradeableQuestion');
 const translationController = require('./translationController');
@@ -32,15 +33,16 @@ exports.getNextQuestion = catchAsync(async (req, res, next) => {
 
   const excludedIds = [].concat(exclude ?? []).filter(part => typeof part === 'string')
     .flatMap(part => part.split(',')).map(positiveId).filter(id => id !== null);
+  const bloomScope = await bloomProgression.findScope(userId, topic);
   let question;
   // Older databases can contain unusable keys. Preserve the engine ordering
   // and exclude each rejected candidate before selecting again.
   const seen = new Set(excludedIds);
   while (!question) {
-    const candidate = await pedagogicalEngine.getChallenge(userId, topic, [...seen]);
+    const candidate = await pedagogicalEngine.getChallenge(userId, topic, [...seen], null, bloomScope);
     if (!candidate || seen.has(candidate.id)) break;
     seen.add(candidate.id);
-    question = gradeableQuestion(candidate);
+    question = bloomScope ? bloomProgression.bilingualQuestion(candidate) : gradeableQuestion(candidate);
   }
 
   if (!question) {
@@ -72,6 +74,77 @@ exports.getNextQuestion = catchAsync(async (req, res, next) => {
   res.json({
     ...clientQuestion,
     selectionReason: question.selectionReason,
+    ...(bloomScope ? bloomProgression.progressFields(bloomScope) : {}),
+    ...(question.bloomAssessmentToken ? { bloomAssessmentToken: question.bloomAssessmentToken } : {}),
+  });
+});
+
+exports.getContinuation = catchAsync(async (req, res) => {
+  const scope = await bloomProgression.findScope(req.user.id, req.params.slug);
+  const bloomProgress = scope ? await bloomProgression.recommendation(req.user.id, scope) : null;
+  const { rows } = await db.query(`
+    SELECT q.*, root.name_en AS "rootNameEn", root.name_hu AS "rootNameHu",
+           t.slug AS "topicSlug", t.name_en AS "nameEn", t.name_hu AS "nameHu",
+           t.nexus_metadata ->> 'practice_ecg_code' AS "ecgCode", latest.is_correct
+    FROM topics root
+    JOIN topics t ON t.id = root.id OR t.parent_id = root.id
+    JOIN questions q ON q.topic_id = t.id AND q.active
+    JOIN LATERAL (
+      SELECT r.id, r.is_correct
+      FROM responses r
+      LEFT JOIN quiz_sessions s ON r.user_id IS NULL AND s.id = r.session_id
+      WHERE r.question_id = q.id AND r.is_correct IS NOT NULL
+        AND (r.user_id = $1 OR (r.user_id IS NULL AND s.user_id = $1))
+      ORDER BY r.id DESC
+      LIMIT 1
+    ) latest ON true
+    WHERE root.slug = $2
+    ORDER BY latest.id DESC
+  `, [req.user.id, req.params.slug]);
+
+  res.set('Cache-Control', 'private, no-store');
+  const practiced = rows.filter(gradeableQuestion);
+  if (!practiced.length) return res.json(!scope ? null : {
+    topicSlug: scope.root_slug, nameEn: scope.root_name_en, nameHu: scope.root_name_hu,
+    missedCount: 0, questionIds: [], bloomProgress,
+  });
+  // Rows are newest first, so an equal number of errors favors the subtopic
+  // with the more recent missed question.
+  const misses = new Map();
+  for (const row of practiced) {
+    if (row.is_correct) continue;
+    const group = misses.get(row.topicSlug) ?? [];
+    group.push(row);
+    misses.set(row.topicSlug, group);
+  }
+  const selected = [...misses.values()].sort((a, b) => b.length - a.length)[0] ?? [];
+  const target = selected[0];
+  const root = practiced[0];
+  let ecgCaseId;
+  if (target?.ecgCode) {
+    const { rows: [suggested] } = await db.query(`
+      SELECT c.id
+      FROM ecg_cases c JOIN ecg_diagnoses d ON d.id = c.diagnosis_id
+      LEFT JOIN LATERAL (
+        SELECT a.diagnosis_correct FROM ecg_practice_attempts a
+        WHERE a.user_id = $1 AND a.case_id = c.id ORDER BY a.id DESC LIMIT 1
+      ) latest ON true
+      WHERE d.code = $2 AND latest.diagnosis_correct IS DISTINCT FROM TRUE
+        AND NULLIF(BTRIM(c.findings_json ->> 'history_en'), '') IS NOT NULL
+        AND NULLIF(BTRIM(c.findings_json ->> 'history_hu'), '') IS NOT NULL
+      ORDER BY CASE c.difficulty WHEN 'beginner' THEN 0 WHEN 'intermediate' THEN 1 ELSE 2 END, c.id
+      LIMIT 1
+    `, [req.user.id, target.ecgCode]);
+    ecgCaseId = suggested?.id;
+  }
+  res.json({
+    topicSlug: target?.topicSlug ?? req.params.slug,
+    nameEn: target ? target.nameEn : root.rootNameEn,
+    nameHu: target ? target.nameHu : root.rootNameHu,
+    missedCount: selected.length,
+    questionIds: selected.slice(0, 5).map(row => row.id),
+    ...(ecgCaseId == null ? {} : { ecgCaseId }),
+    ...(bloomProgress ? { bloomProgress } : {}),
   });
 });
 
@@ -118,7 +191,7 @@ exports.submitAnswer = catchAsync(async (req, res) => {
   if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
     throw new AppError('A submission object is required', 400);
   }
-  const { sessionId, questionId, userAnswer, responseTimeMs, quality, selectionReason } = req.body;
+  const { sessionId, questionId, userAnswer, responseTimeMs, quality, selectionReason, bloomAssessmentToken } = req.body;
   const userId = req.user.id;
   if (req.body.submissionUserId != null && req.body.submissionUserId !== userId) {
     throw new AppError('Submission belongs to another account', 403);
@@ -187,6 +260,8 @@ exports.submitAnswer = catchAsync(async (req, res) => {
     if (!qResult.rows.length) throw new AppError('Question not found', 404);
     const question = gradeableQuestion(qResult.rows[0]);
     if (!question) throw new AppError('Question is unavailable for practice', 422);
+    const scope = await bloomProgression.findScope(userId, question.topic_slug, client);
+    const progressTopic = scope?.root_slug ?? question.topic_slug;
     const grade = questionTypeRegistry.checkAnswer(question, userAnswer);
     const isCorrect = grade.correct;
     const measuredQuality = quality == null || isCorrect ? quality : Math.min(quality, 2);
@@ -197,9 +272,10 @@ exports.submitAnswer = catchAsync(async (req, res) => {
           quality, selection_reason, submission_id, submission_input, submission_scope)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id::text AS id`,
       [userId, session, id, JSON.stringify(grade?.displayAnswer ?? userAnswer), isCorrect, elapsed,
-        measuredQuality, selectionReason, submissionId, JSON.stringify(userAnswer), offlineScope]
+        measuredQuality, scope ? 'BLOOM_PRACTICE' : selectionReason, submissionId, JSON.stringify(userAnswer), offlineScope]
     );
-    const adaptive = await pedagogicalEngine.resolveResponse(userId, question.topic_slug, id, isCorrect, measuredQuality, elapsed, client);
+    const assessment = scope ? { scope, question, token: bloomAssessmentToken, responseId: answered.rows[0].id } : null;
+    const adaptive = await pedagogicalEngine.resolveResponse(userId, progressTopic, id, isCorrect, measuredQuality, elapsed, client, assessment);
     let coinsEarned = 0;
     if (isCorrect) {
       // Retries of a different attempt can advance study history. Only the
@@ -217,7 +293,7 @@ exports.submitAnswer = catchAsync(async (req, res) => {
     }
     const receipt = {
       responseId: answered.rows[0].id,
-      submissionId, topicSlug: question.topic_slug, isCorrect, correctAnswer, explanation: question.explanation_en, explanation_hu: question.explanation_hu,
+      submissionId, topicSlug: progressTopic, isCorrect, correctAnswer, explanation: question.explanation_en, explanation_hu: question.explanation_hu,
       coinsEarned, masteryScore: adaptive.mastery_score, mastery: adaptive.mastery_score, coverage: adaptive.mastery_score,
       streak: adaptive.streak, currentBloom: adaptive.currentBloomLevel ?? question.bloom_level ?? 1,
       newLevel: adaptive.newLevel, levelDirection: adaptive.levelDirection, streakProgress: adaptive.streakProgress,
@@ -256,7 +332,11 @@ exports.getQuestionById = catchAsync(async (req, res, next) => {
   if (req.path.startsWith('/admin/')) return res.json(question);
   const practice = gradeableQuestion(question);
   if (!practice) return next(new AppError('Question unavailable', 404));
-  res.json(questionTypeRegistry.prepareForClient(practice));
+  const bloomScope = await bloomProgression.findScope(req.user.id, question.topic_slug);
+  res.json({
+    ...questionTypeRegistry.prepareForClient(practice),
+    ...(bloomScope ? bloomProgression.progressFields(bloomScope) : {}),
+  });
 });
 
 exports.translate = translationController.translateText;

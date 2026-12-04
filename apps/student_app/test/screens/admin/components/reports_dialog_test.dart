@@ -24,6 +24,8 @@ class _Api extends Fake implements ApiService {
 class _Auth extends Fake implements AuthProvider {
   @override
   final _Api apiService = _Api();
+  @override
+  int get sessionRevision => 0;
 }
 
 Map<String, dynamic> _report(int q, [String status = 'pending']) => {

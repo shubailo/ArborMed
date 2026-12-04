@@ -24,6 +24,7 @@ class EcgImageViewer extends StatelessWidget {
 
   void _openFullScreen(BuildContext context) {
     final palette = CozyTheme.of(context, listen: false);
+    final hu = Localizations.localeOf(context).languageCode == 'hu';
     showDialog(
       context: context,
       builder: (ctx) => Scaffold(
@@ -41,7 +42,7 @@ class EcgImageViewer extends StatelessWidget {
               right: 20,
               child: IconButton(
                 icon: Icon(Icons.close, color: palette.textInverse, size: 30),
-                tooltip: 'Close full screen',
+              tooltip: hu ? 'Teljes képernyő bezárása' : 'Close full screen',
                 onPressed: () => Navigator.pop(ctx),
               ),
             ),
@@ -54,10 +55,11 @@ class EcgImageViewer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CozyTheme.of(context);
+    final hu = Localizations.localeOf(context).languageCode == 'hu';
 
     if (isFullScreen) {
       return Tooltip(
-        message: 'Pan and zoom ECG',
+        message: hu ? 'EKG mozgatása és nagyítása' : 'Pan and zoom ECG',
         child: InteractiveViewer(
           minScale: 0.5,
           maxScale: 6.0,
@@ -66,7 +68,7 @@ class EcgImageViewer extends StatelessWidget {
             fit: BoxFit.contain,
             width: double.infinity,
             height: double.infinity,
-            errorBuilder: (ctx, err, stack) => _buildErrorState(palette),
+            errorBuilder: (ctx, err, stack) => _buildErrorState(palette, hu),
           ),
         ),
       );
@@ -82,7 +84,7 @@ class EcgImageViewer extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 48),
           color: palette.paperWhite,
           child: Tooltip(
-            message: 'Tap to view full screen',
+            message: hu ? 'Érintsd meg a teljes képernyős nézethez' : 'Tap to view full screen',
             child: GestureDetector(
               onTap: () => _openFullScreen(context),
               child: InteractiveViewer(
@@ -100,7 +102,7 @@ class EcgImageViewer extends StatelessWidget {
                       ),
                     );
                   },
-                  errorBuilder: (ctx, err, stack) => _buildErrorState(palette),
+                  errorBuilder: (ctx, err, stack) => _buildErrorState(palette, hu),
                 ),
               ),
             ),
@@ -111,7 +113,7 @@ class EcgImageViewer extends StatelessWidget {
           right: 16,
           child: IconButton(
             icon: Icon(Icons.fullscreen, color: palette.textSecondary),
-            tooltip: 'Open in Full Screen',
+            tooltip: hu ? 'Megnyitás teljes képernyőn' : 'Open in full screen',
             onPressed: () => _openFullScreen(context),
           ),
         ),
@@ -119,7 +121,7 @@ class EcgImageViewer extends StatelessWidget {
     );
   }
 
-  Widget _buildErrorState(CozyPalette palette) {
+  Widget _buildErrorState(CozyPalette palette, bool hu) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(16.0),
@@ -129,7 +131,7 @@ class EcgImageViewer extends StatelessWidget {
             Icon(Icons.broken_image_rounded, color: palette.error, size: 40),
             const SizedBox(height: 8),
             Text(
-              'Failed to load ECG trace image',
+              hu ? 'Az EKG-görbe nem tölthető be.' : 'Failed to load ECG trace image',
               style: TextStyle(color: palette.textSecondary, fontSize: 13),
             ),
           ],

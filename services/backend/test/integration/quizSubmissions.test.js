@@ -3,7 +3,7 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { Pool } = require('pg');
 const db = require('../../src/config/db');
-const { submitAnswer, getNextQuestion, getTopics } = require('../../src/controllers/quizController');
+const { submitAnswer, getNextQuestion, getTopics, getContinuation } = require('../../src/controllers/quizController');
 
 // Only the explicitly supplied test connection is used; the production config
 // (including its dotenv initialization) is never loaded.
@@ -16,6 +16,7 @@ integration('PostgreSQL quiz receipts and rewards', () => {
   const connections = new Set();
 
   beforeAll(async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, JWT_SECRET: randomUUID() });
     pool = new Pool({
       connectionString: process.env.TEST_DATABASE_URL,
       options: `-c search_path=${schema} -c timezone=Pacific/Kiritimati`,
@@ -33,7 +34,8 @@ integration('PostgreSQL quiz receipts and rewards', () => {
         daily_coins_softcap_progress int DEFAULT 0, last_coin_reset_date date);
       CREATE TABLE topics (id int PRIMARY KEY, slug text, parent_id int, nexus_metadata jsonb, name_en text, name_hu text);
       CREATE TABLE questions (id int PRIMARY KEY, topic_id int, question_type text, correct_answer text,
-        options jsonb, metadata jsonb, bloom_level int, active boolean DEFAULT true);
+        options jsonb, metadata jsonb, bloom_level int, active boolean DEFAULT true,
+        question_text_en text, question_text_hu text);
       CREATE TABLE quiz_sessions (id int PRIMARY KEY, user_id int REFERENCES users, started_at timestamptz DEFAULT now());
       CREATE TABLE user_claimed_quests (user_id int REFERENCES users, quest_id text, claimed_at timestamptz DEFAULT now(),
         PRIMARY KEY (user_id, quest_id));
@@ -41,10 +43,14 @@ integration('PostgreSQL quiz receipts and rewards', () => {
         repetition_count int, next_review_at timestamptz, mastered boolean, PRIMARY KEY(user_id,question_id));
       CREATE TABLE user_topic_progress (user_id int, topic_slug text, current_bloom_level int, current_streak int,
         consecutive_wrong int, level_correct_count int, mastery_score int, total_answered int, correct_answered int,
-        last_studied_at timestamptz, stability float, retention_score float, PRIMARY KEY(user_id,topic_slug));
+        last_studied_at timestamptz, stability float, retention_score float, unlocked_bloom_level int DEFAULT 1,
+        PRIMARY KEY(user_id,topic_slug));
       CREATE TABLE responses (id serial PRIMARY KEY, user_id int, question_id int, session_id int, user_answer text,
         is_correct boolean, response_time_ms int, quality int, selection_reason text, easiness_factor decimal, interval_days int, created_at timestamptz DEFAULT NOW());
       CREATE TABLE user_activity (user_id int, action text, metadata jsonb);
+      CREATE TABLE ecg_diagnoses (id int PRIMARY KEY, code text);
+      CREATE TABLE ecg_cases (id int PRIMARY KEY, diagnosis_id int, difficulty text, findings_json jsonb);
+      CREATE TABLE ecg_practice_attempts (id serial PRIMARY KEY, user_id int, case_id int, diagnosis_correct boolean);
       INSERT INTO users(id) VALUES (1), (2);
       INSERT INTO quiz_sessions VALUES (10,1);
       INSERT INTO topics(id,slug) VALUES (1,'test');
@@ -58,9 +64,11 @@ integration('PostgreSQL quiz receipts and rewards', () => {
     await pool.query(migration);
     await pool.query(migration);
     await pool.query(readFileSync(resolve(__dirname, '../../migrations/072_quiz_submission_scope.sql'), 'utf8'));
+    await pool.query(readFileSync(resolve(__dirname, '../../migrations/076_quiz_bloom_progression.sql'), 'utf8'));
   });
 
   afterAll(async () => {
+    jest.restoreAllMocks();
     if (pool) {
       try { await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); }
       finally { await pool.end(); }
@@ -90,6 +98,242 @@ integration('PostgreSQL quiz receipts and rewards', () => {
       (SELECT count(*)::int FROM user_activity) AS activity,
       COALESCE((SELECT SUM(total_answered)::int FROM user_topic_progress WHERE user_id=1),0) AS progress
     FROM users WHERE id=1`)).rows[0];
+
+  const readContinuation = async (id, slug = 'test') => {
+    const res = { json: jest.fn(), set: jest.fn() };
+    await getContinuation({ user: { id }, params: { slug } }, res, error => { throw error; });
+    expect(res.set).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
+    return res.json.mock.calls[0][0];
+  };
+
+  const renal = 'renal-system';
+  const filtration = `${renal}-filtration`;
+  const select = async (topic = renal, exclude = []) => {
+    const res = { json: jest.fn(), set: jest.fn() };
+    await getNextQuestion({ user: { id: 1 }, query: { topic, exclude: exclude.join(',') } }, res,
+      error => { throw error; });
+    return res.json.mock.calls[0][0];
+  };
+
+  async function seedBloom(levelOne = 26, levelTwo = 9) {
+    await pool.query(`INSERT INTO topics VALUES
+      (100,'renal-system',NULL,'{"bloom_progression":true}','Kidney function','Veseműködés'),
+      (101,'renal-system-filtration',100,NULL,'Glomerular filtration','Glomeruláris filtráció'),
+      (102,'renal-system-transport',100,NULL,'Tubular transport','Tubuláris transzport');`);
+    await pool.query(`INSERT INTO questions (id,topic_id,question_type,correct_answer,options,bloom_level,
+        question_text_en,question_text_hu)
+      SELECT bank.level*1000+n, 101, 'single_choice','Red','{"en":["Red","Blue"],"hu":["Piros","Kék"]}',
+        bank.level, 'Question '||n, 'Kérdés '||n
+      FROM (VALUES (1,$1::int),(2,$2::int)) bank(level,count)
+      CROSS JOIN LATERAL generate_series(1,bank.count) n`, [levelOne, levelTwo]);
+  }
+
+  const bloomAnswer = (question, isCorrect = true) => ({
+    ...attempt(question.id), userAnswer: isCorrect ? 'Piros' : 'Kék',
+    bloomAssessmentToken: question.bloomAssessmentToken, selectionReason: question.selectionReason,
+  });
+
+  test('promotes on distinct questions, demotes with a localized foundation, and restores the higher level', async () => {
+    await seedBloom();
+    const first = await select(filtration);
+    expect(first).toMatchObject({ currentBloom: 1, bloom_level: 1, progressTopicSlug: renal, progressResponseId: '0' });
+    expect(first.bloomAssessmentToken).toMatch(/^[a-f0-9]{64}$/);
+    const savedAnswer = bloomAnswer(first);
+    const receipt = await submit(savedAnswer);
+    expect(receipt).toMatchObject({ topicSlug: renal, currentBloom: 1, level_correct_count: 1,
+      adaptive: { bloomEligible: true } });
+    expect(await submit(savedAnswer)).toEqual(receipt);
+    expect(await submit(bloomAnswer(first, false))).toMatchObject({ level_correct_count: 1,
+      adaptive: { bloomEligible: false } });
+    expect(await submit({ ...savedAnswer, sessionId: `local_${randomUUID()}`, submissionId: randomUUID() }, 2))
+      .toMatchObject({ currentBloom: 1, level_correct_count: 0, adaptive: { bloomEligible: false } });
+
+    const used = [first.id];
+    let up;
+    for (let index = 1; index < 26; index++) {
+      const question = await select(renal, used);
+      expect(question.bloom_level).toBe(1);
+      used.push(question.id);
+      up = await submit(bloomAnswer(question, index !== 5 && index !== 11));
+    }
+    expect(new Set(used).size).toBe(26);
+    expect(up).toMatchObject({ currentBloom: 2, level_correct_count: 0, event: 'PROMOTION',
+      adaptive: { highestBloomLevel: 2 } });
+    const lateTicket = await select();
+    expect(lateTicket).toMatchObject({ currentBloom: 2, bloom_level: 2, progressResponseId: up.responseId });
+    const wrongIds = [lateTicket.id];
+    let down;
+    for (let index = 0; index < 3; index++) {
+      const question = await select(filtration, wrongIds);
+      expect(question.bloom_level).toBe(2);
+      wrongIds.push(question.id);
+      down = await submit(bloomAnswer(question, false));
+    }
+    expect(down).toMatchObject({ currentBloom: 1, level_correct_count: 0, event: 'DEMOTION',
+      adaptive: { highestBloomLevel: 2 } });
+    const resumed = await readContinuation(1, renal);
+    expect(resumed.bloomProgress).toMatchObject({ currentLevel: 1, highestLevel: 2, transition: 'DEMOTION',
+      nameEn: 'Glomerular filtration', nameHu: 'Glomeruláris filtráció', targetedReview: true, focusSlug: filtration });
+    expect(resumed.bloomProgress.reviewQuestionIds).toHaveLength(5);
+    expect(resumed.bloomProgress.reviewQuestionIds.every(id => id >= 1001 && id <= 1026)).toBe(true);
+
+    const lateAnswer = { ...bloomAnswer(lateTicket), sessionId: `local_${randomUUID()}` };
+    const late = await submit(lateAnswer);
+    expect(late).toMatchObject({ isCorrect: true, currentBloom: 1, level_correct_count: 0,
+      adaptive: { bloomEligible: false } });
+    const foundation = await submit(attempt(resumed.bloomProgress.reviewQuestionIds[0]));
+    expect(foundation).toMatchObject({ currentBloom: 1, level_correct_count: 0, adaptive: { bloomEligible: false } });
+    const reissued = await select();
+    expect(reissued).toMatchObject({ currentBloom: 1, bloom_level: 1, progressResponseId: foundation.responseId });
+    expect(used).toContain(reissued.id);
+    const secondVisit = [];
+    for (let index = 0; index < 20; index++) {
+      const question = index === 0 ? reissued : await select(renal, secondVisit);
+      secondVisit.push(question.id);
+      up = await submit(bloomAnswer(question));
+    }
+    expect(up).toMatchObject({ currentBloom: 2, event: 'PROMOTION', adaptive: { highestBloomLevel: 2 } });
+    expect(await select()).toMatchObject({ currentBloom: 2, bloom_level: 2, progressResponseId: up.responseId });
+    expect(await readContinuation(1, renal)).toMatchObject({ bloomProgress: { currentLevel: 2, focusSlug: null } });
+    const replay = await submit(lateAnswer);
+    expect(replay).toMatchObject({ ...late, latestProgress: { responseId: up.responseId, currentBloom: 2 } });
+    expect((await pool.query(`SELECT current_bloom_level, unlocked_bloom_level, bloom_visit, level_correct_count
+      FROM user_topic_progress WHERE user_id=1 AND topic_slug=$1`, [renal])).rows[0]).toEqual({
+      current_bloom_level: 2, unlocked_bloom_level: 2, bloom_visit: 3, level_correct_count: 0,
+    });
+  });
+
+  test('keeps points while next-level material is unavailable and enables advancement when it is added', async () => {
+    await seedBloom(20, 0);
+    await pool.query(`INSERT INTO questions (id,topic_id,question_type,correct_answer,options,bloom_level,
+      question_text_en,question_text_hu) VALUES
+      (2001,101,'single_choice','Missing','{"en":["Red","Blue"],"hu":"paint"}',2,'Question','Kérdés')`);
+    const used = [];
+    let result;
+    for (let index = 0; index < 20; index++) {
+      const question = await select(renal, used);
+      used.push(question.id);
+      result = await submit(bloomAnswer(question));
+    }
+    expect(result).toMatchObject({ currentBloom: 1, level_correct_count: 20, event: null });
+    const review = await readContinuation(1, renal);
+    expect(review.bloomProgress).toMatchObject({ exhausted: true, waitingForHigher: true, targetedReview: false });
+    expect(review.bloomProgress.reviewQuestionIds).toHaveLength(5);
+    expect(await submit({ ...attempt(used[0]), selectionReason: 'BLOOM_CLIMBER_LEVEL_1' })).toMatchObject({
+      currentBloom: 1, level_correct_count: 20, adaptive: { bloomEligible: false },
+    });
+    await pool.query(`UPDATE questions SET correct_answer='Red', options='{"en":["Red","Blue"],"hu":["Piros","Kék"]}'
+      WHERE id=2001`);
+    expect(await readContinuation(1, renal)).toMatchObject({ bloomProgress: { pendingPromotion: true } });
+    expect(await submit(attempt(review.bloomProgress.reviewQuestionIds[0]))).toMatchObject({ currentBloom: 2,
+      level_correct_count: 0, event: 'PROMOTION', adaptive: { bloomEligible: false } });
+    expect(await select()).toMatchObject({ id: 2001, currentBloom: 2, bloom_level: 2 });
+  });
+
+  test('due review and prerequisite attempts update their schedule without touching Bloom points or consecutive misses', async () => {
+    await seedBloom(2, 0);
+    await pool.query(`INSERT INTO user_topic_progress (user_id,topic_slug,current_bloom_level,unlocked_bloom_level,
+      consecutive_wrong,level_correct_count,bloom_visit) VALUES (1,$1,3,3,1,7,0)`, [renal]);
+    await pool.query(`INSERT INTO questions (id,topic_id,question_type,correct_answer,options,bloom_level,
+      question_text_en,question_text_hu,metadata) VALUES
+      (3001,101,'single_choice','Red','{"en":["Red","Blue"],"hu":["Piros","Kék"]}',3,'Apply','Alkalmazás','{"prerequisite_ids":[1001]}')`);
+    await pool.query(`INSERT INTO responses (user_id,question_id,is_correct) VALUES (1,3001,false)`);
+    await pool.query(`INSERT INTO user_question_progress VALUES (1,1002,2.5,1,1,now()-interval '1 day',false)`);
+    const due = await select();
+    expect(due).toMatchObject({ id: 1002, currentBloom: 3, selectionReason: 'SRS_REVIEW' });
+    expect(due).not.toHaveProperty('bloomAssessmentToken');
+    expect(await submit(bloomAnswer(due))).toMatchObject({ currentBloom: 3, level_correct_count: 7,
+      adaptive: { bloomEligible: false } });
+    const prerequisite = await select();
+    expect(prerequisite).toMatchObject({ id: 1001, currentBloom: 3, selectionReason: 'FAIL_DOWN_PREREQ_3001' });
+    expect(prerequisite).not.toHaveProperty('bloomAssessmentToken');
+    expect(await submit(bloomAnswer(prerequisite, false))).toMatchObject({ currentBloom: 3, level_correct_count: 7,
+      adaptive: { bloomEligible: false } });
+    expect((await pool.query('SELECT consecutive_wrong FROM user_topic_progress WHERE user_id=1 AND topic_slug=$1',
+      [renal])).rows[0].consecutive_wrong).toBe(1);
+    expect((await pool.query('SELECT question_id FROM user_question_progress WHERE user_id=1 AND next_review_at>now() ORDER BY question_id')).rows)
+      .toEqual([{ question_id: 1001 }, { question_id: 1002 }]);
+    const evidence = await submit(bloomAnswer(await select(renal, [1001,1002])));
+    expect(evidence).toMatchObject({ currentBloom: 3, level_correct_count: 8, adaptive: { bloomEligible: true } });
+    expect(await readContinuation(1, renal)).toMatchObject({ bloomProgress: { wrongStreak: 0 } });
+  });
+
+  test('a shortage in the missed subtopic names the gap and returns general review material', async () => {
+    await seedBloom(0, 3);
+    await pool.query(`INSERT INTO questions (id,topic_id,question_type,correct_answer,options,bloom_level,
+      question_text_en,question_text_hu) VALUES
+      (1001,102,'single_choice','Red','{"en":["Red","Blue"],"hu":["Piros","Kék"]}',1,'Recall','Felidézés')`);
+    await pool.query(`INSERT INTO user_topic_progress (user_id,topic_slug,current_bloom_level,
+      unlocked_bloom_level,bloom_visit) VALUES (1,$1,2,2,0)`, [renal]);
+    const seen = [];
+    for (let index = 0; index < 3; index++) {
+      const question = await select(filtration, seen);
+      seen.push(question.id);
+      await submit(bloomAnswer(question, false));
+    }
+    expect(await readContinuation(1, renal)).toMatchObject({ bloomProgress: {
+      currentLevel: 1, highestLevel: 2, focusSlug: filtration, nameEn: 'Glomerular filtration',
+      nameHu: 'Glomeruláris filtráció', targetedReview: false, reviewQuestionIds: [1001],
+    } });
+  });
+
+  test('continuation adapts to the latest synchronized answers for each learner', async () => {
+    await pool.query(`UPDATE topics SET name_en='Test topic', name_hu='Teszt témakör' WHERE id=1;
+      INSERT INTO topics (id, slug) VALUES (100,'another-topic');
+      INSERT INTO questions (id, topic_id, question_type, correct_answer, options, bloom_level, active) VALUES
+        (100,100,'single_choice','Red','["Red","Blue"]',1,true),
+        (101,1,'single_choice','Red','["Red","Blue"]',1,false),
+        (102,1,'single_choice','Missing','["Red","Blue"]',1,true);
+      INSERT INTO responses (user_id, question_id, session_id, is_correct) VALUES
+        (NULL,8,10,false), (1,100,NULL,false), (1,101,NULL,false), (1,102,NULL,false)`);
+    await submit({ ...attempt(), sessionId: `local_${randomUUID()}`, userAnswer: 'Blue' });
+    expect(await readContinuation(1)).toEqual({
+      topicSlug: 'test', nameEn: 'Test topic', nameHu: 'Teszt témakör',
+      missedCount: 2, questionIds: [7, 8],
+    });
+    expect(await readContinuation(2)).toBeNull();
+    expect(await readContinuation(1, 'another-topic')).toMatchObject({ questionIds: [100] });
+
+    await submit(attempt());
+    expect(await readContinuation(1)).toMatchObject({ questionIds: [8] });
+    await submit(attempt(8));
+    expect(await readContinuation(1)).toMatchObject({ questionIds: [] });
+  });
+
+  test('distinct subtopic misses yield a targeted quiz or a relevant bilingual ECG', async () => {
+    await pool.query(`
+      INSERT INTO topics (id, slug, parent_id, name_en, name_hu, nexus_metadata) VALUES
+        (100,'cardiovascular-system',NULL,'Cardiovascular system','Szív- és érrendszer',NULL),
+        (101,'cardiovascular-system-conduction',100,'Cardiac conduction','Szív ingerületvezetése','{"practice_ecg_code":"AVB_3"}'),
+        (102,'cardiovascular-system-heart-failure',100,'Heart failure','Szívelégtelenség',NULL);
+      INSERT INTO questions (id, topic_id, question_type, correct_answer, options, bloom_level) VALUES
+        (101,101,'single_choice','Red','["Red","Blue"]',1),
+        (102,101,'single_choice','Red','["Red","Blue"]',1),
+        (103,102,'single_choice','Red','["Red","Blue"]',1),
+        (104,102,'single_choice','Red','["Red","Blue"]',1);
+      INSERT INTO ecg_diagnoses VALUES (1,'AVB_3'), (2,'OTHER');
+      INSERT INTO ecg_cases VALUES
+        (10,1,'beginner','{"history_en":"English only"}'),
+        (11,1,'beginner','{"history_en":"Example","history_hu":"Példa"}'),
+        (12,2,'beginner','{"history_en":"Example","history_hu":"Példa"}');
+      INSERT INTO responses (user_id, question_id, is_correct) VALUES
+        (1,101,false), (1,102,false), (1,103,false), (2,104,false),
+        (2,103,false), (2,101,true);
+    `);
+    const next = id => readContinuation(id, 'cardiovascular-system');
+    expect(await next(1)).toEqual({
+      topicSlug: 'cardiovascular-system-conduction', nameEn: 'Cardiac conduction',
+      nameHu: 'Szív ingerületvezetése', missedCount: 2, questionIds: [102, 101], ecgCaseId: 11,
+    });
+    expect(await next(2)).toEqual({
+      topicSlug: 'cardiovascular-system-heart-failure', nameEn: 'Heart failure',
+      nameHu: 'Szívelégtelenség', missedCount: 2, questionIds: [103, 104],
+    });
+    await pool.query('INSERT INTO ecg_practice_attempts (user_id,case_id,diagnosis_correct) VALUES (1,11,true)');
+    expect(await next(1)).not.toHaveProperty('ecgCaseId');
+    await pool.query('INSERT INTO responses (user_id,question_id,is_correct) VALUES (1,101,true),(1,102,true)');
+    expect(await next(1)).toMatchObject({ topicSlug: 'cardiovascular-system-heart-failure', questionIds: [103] });
+  });
 
   test('a rejected quest credit leaves no claim; concurrent retries return one credit and one replay', async () => {
     const controller = require('../../src/controllers/questController');

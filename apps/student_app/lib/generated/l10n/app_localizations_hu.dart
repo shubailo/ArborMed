@@ -1012,7 +1012,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get adminEcgPatientHistory => '0. Betegkórtörténet (Opcionális)';
 
   @override
-  String get adminEcgSignalmentHistory => 'Beteg adatai / Kórtörténet';
+  String get adminEcgSignalmentHistory => 'Közös kórelőzmény';
+
+  @override
+  String get adminEcgHistoryEn => 'Kórelőzmény angolul';
+
+  @override
+  String get adminEcgHistoryHu => 'Kórelőzmény magyarul';
 
   @override
   String get adminEcgHistoryHint => 'pl. 55 ffi, mellkasi fájdalom 2 órája...';
@@ -1898,4 +1904,215 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get quizReviewSessionEnded =>
       'Ez az ismétlés az előző bejelentkezéshez tartozott.';
+
+  @override
+  String get quizFinishPractice => 'Befejezés és eredmények';
+
+  @override
+  String get quizPracticeResults => 'A gyakorlás eredménye';
+
+  @override
+  String get quizLevelProgress => 'Haladás a szinten';
+
+  @override
+  String quizPracticeCorrect(int count) {
+    return '$count helyes válasz';
+  }
+
+  @override
+  String quizReviewPracticeCorrect(int count) {
+    return '$count helyes válasz az ismétlésben';
+  }
+
+  @override
+  String quizPracticeIncorrect(int count) {
+    return '$count hibás válasz';
+  }
+
+  @override
+  String quizPracticePending(int count) {
+    return '$count válasz szinkronizálásra vár.';
+  }
+
+  @override
+  String quizPracticeRejected(int count) {
+    return '$count választ nem sikerült értékelni.';
+  }
+
+  @override
+  String get quizQuestionsToReview => 'Ismétlendő kérdések';
+
+  @override
+  String quizPracticeQuestionNumber(int number) {
+    return '$number. kérdés';
+  }
+
+  @override
+  String get quizRetryMissedQuestions => 'Hibás kérdések ismétlése';
+
+  @override
+  String get quizContinueTopicPractice => 'Témakör gyakorlásának folytatása';
+
+  @override
+  String quizBloomCurrentLevel(int level) {
+    return 'Aktuális gyakorlási szint: $level';
+  }
+
+  @override
+  String get quizBloomPromoted =>
+      'Különböző kérdéseken 20 nettó pontot szereztél, ezért egy szinttel feljebb léptél.';
+
+  @override
+  String get quizBloomDemoted =>
+      'Egymás után három szintfelmérő kérdést elhibáztál, ezért egy szinttel lejjebb léptél.';
+
+  @override
+  String quizBloomFoundationReason(String subtopic) {
+    return 'A hibáid alapján ezt a résztémát érdemes átismételned: $subtopic.';
+  }
+
+  @override
+  String get quizBloomExhausted =>
+      'Ezen a szinten már minden szintfelmérő kérdést felhasználtál. Az anyagot továbbra is ismételheted.';
+
+  @override
+  String get quizBloomHigherUnavailable =>
+      'Elérted a 20 pontot. A következő szint akkor nyílik meg, ha lesz hozzá szintfelmérő kérdés.';
+
+  @override
+  String get quizBloomHigherReady =>
+      'A következő szint elérhető. Válaszolj egy ismétlőkérdésre, és a már megszerzett 20 pontoddal továbbléphetsz.';
+
+  @override
+  String get quizBloomFoundationUnavailable =>
+      'Ehhez a résztémához még kellenek alapozó kérdések. Addig a témakör elérhető feladatait ismételheted.';
+
+  @override
+  String get quizBloomStartFoundation => 'Az alapok gyakorlása';
+
+  @override
+  String get quizBloomStartReview => 'Az anyag ismétlése';
+
+  @override
+  String get quizBloomResumeAssessment => 'A szintfelmérő gyakorlás folytatása';
+
+  @override
+  String get quizReturnToRoom => 'Vissza a szobába';
+
+  @override
+  String get ecgReviewCaseTitle => 'EKG-eset ismétlése';
+
+  @override
+  String get ecgReviewRecommended =>
+      'Próbálj újra egy esetet, amelynél hibás volt a diagnózis.';
+
+  @override
+  String get ecgNextRecommended =>
+      'Alkalmazd a tanultakat a következő EKG-esetben.';
+
+  @override
+  String get ecgRetryCase => 'Ajánlott ismétlés indítása';
+
+  @override
+  String get ecgStartNextCase => 'Következő eset indítása';
+
+  @override
+  String get ecgDiagnosisImproved => 'Ezúttal helyesen adtad meg a diagnózist.';
+
+  @override
+  String ecgFindingsCorrect(int correct, int total) {
+    return '$total leletből $correct helyes';
+  }
+
+  @override
+  String get ecgFindingsToReview => 'Átismétlendő leletek';
+
+  @override
+  String ecgReferenceDiagnosis(String diagnosis) {
+    return 'Szakértői diagnózis · $diagnosis';
+  }
+
+  @override
+  String ecgSelectedDiagnosis(String diagnosis) {
+    return 'A választott diagnózisod $diagnosis volt.';
+  }
+
+  @override
+  String get ecgDifferentDiagnosis => 'Más diagnózist javasoltál.';
+
+  @override
+  String ecgUnknownDiagnosis(int id) {
+    return 'Diagnózis (azonosító $id)';
+  }
+
+  @override
+  String get ecgSecondaryCorrect => 'A másodlagos diagnózisok helyesek';
+
+  @override
+  String get ecgSecondaryIncorrect =>
+      'A másodlagos diagnózisokat érdemes átismételni';
+
+  @override
+  String ecgMissingSecondary(String diagnosis) {
+    return 'Kimaradt diagnózis · $diagnosis';
+  }
+
+  @override
+  String ecgExtraSecondary(String diagnosis) {
+    return 'Tévesen megadott diagnózis · $diagnosis';
+  }
+
+  @override
+  String ecgPracticeScore(int score) {
+    return 'Gyakorlási pontszám $score/5';
+  }
+
+  @override
+  String get ecgPracticeScoreCriteria =>
+      'Az elsődleges diagnózis, az elvégzett lépések és az eltöltött idő alapján.';
+
+  @override
+  String ecgPracticeTime(int seconds) {
+    return 'Eltöltött idő $seconds mp';
+  }
+
+  @override
+  String get ecgStepsSkipped => 'Néhány értelmezési lépés kimaradt.';
+
+  @override
+  String get ecgNoFindingsComparison =>
+      'Ehhez az értelmezéshez nincs összehasonlítható szakértői lelet.';
+
+  @override
+  String get quizContinuationRetry => 'Kvízajánlás betöltése újra';
+
+  @override
+  String get ecgContinuationRetry => 'EKG-ajánlás betöltése újra';
+
+  @override
+  String get quizCheckingRecommendation => 'Az ajánlás betöltése…';
+
+  @override
+  String get quizPracticeMissedThisRound => 'Ebben a körben elrontott kérdések';
+
+  @override
+  String get quizEarlierQuestionsToReview =>
+      'A korábbi gyakorlásokból is van ismétlendő kérdés.';
+
+  @override
+  String quizRecommendationReason(String topic, int count) {
+    return 'Ismétlendő résztéma · $topic · $count javítandó válasz';
+  }
+
+  @override
+  String quizRelatedEcgReason(String topic) {
+    return 'EKG-gyakorlás ehhez a résztémához · $topic';
+  }
+
+  @override
+  String get quizStartRelatedEcg => 'EKG-eset indítása';
+
+  @override
+  String get quizRelatedEcgUnavailable =>
+      'Az ajánlott EKG-eset jelenleg nem érhető el.';
 }
