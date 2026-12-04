@@ -160,15 +160,25 @@ run('HTTP on the full initialized schema as the runtime role', () => {
                 expect.objectContaining({ en: 'Yes', hu: 'Igen' }),
                 expect.objectContaining({ en: 'Decline', hu: 'Elutasítás' }),
             ]));
-            const answer = { submissionId: randomUUID(), sessionId: 'local_' + marker, questionId: id, userAnswer: 'Elutasítás' };
+            expect(question.progressTopicSlug).toEqual(expect.any(String));
+            expect(question.bloomAssessmentToken).toMatch(/^[a-f0-9]{64}$/);
+            const answer = {
+                submissionId: randomUUID(), sessionId: 'local_' + marker, questionId: id,
+                userAnswer: 'Elutasítás', bloomAssessmentToken: question.bloomAssessmentToken,
+            };
             const responses = await Promise.all([call(student, '/quiz/answer', 'POST', answer), call(student, '/quiz/answer', 'POST', answer)]);
             expect(responses.map(res => res.status)).toEqual([200, 200]);
             const [accepted, replay] = await Promise.all(responses.map(res => res.json()));
             expect(replay).toEqual(accepted);
-            expect(accepted).toMatchObject({ isCorrect: true, responseId: expect.stringMatching(/^\d+$/) });
-            const { rows } = await db.query('SELECT total_answered, correct_answered FROM user_topic_progress WHERE user_id = $1 AND topic_slug = $2',
-                [student, topic.slug]);
-            expect(rows).toEqual([{ total_answered: 1, correct_answered: 1 }]);
+            expect(accepted).toMatchObject({
+                isCorrect: true, responseId: expect.stringMatching(/^\d+$/),
+                topicSlug: question.progressTopicSlug, level_correct_count: 1, adaptive: { bloomEligible: true },
+            });
+            const { rows } = await db.query(`SELECT topic_slug, total_answered, correct_answered, level_correct_count
+                FROM user_topic_progress WHERE user_id = $1`, [student]);
+            expect(rows).toEqual([{
+                topic_slug: question.progressTopicSlug, total_answered: 1, correct_answered: 1, level_correct_count: 1,
+            }]);
         } finally {
             await db.query('DELETE FROM responses WHERE user_id = $1 AND question_id = $2', [student, id]);
             await db.query('DELETE FROM user_question_progress WHERE user_id = $1 AND question_id = $2', [student, id]);
@@ -233,6 +243,10 @@ run('HTTP on the full initialized schema as the runtime role', () => {
         };
         const cases = [];
         const quizPath = '/quiz/continuation/renal-system';
+        const cleanContinuation = {
+            progressTopicSlug: 'pathophysiology', missedCount: 0, questionIds: [],
+            bloomProgress: { currentLevel: 1 },
+        };
         let questionId;
         try {
             const { rows: [renalTopic] } = await db.query(`SELECT id FROM topics WHERE slug = 'renal-system'`);
@@ -243,7 +257,11 @@ run('HTTP on the full initialized schema as the runtime role', () => {
             });
             expect(question.status).toBe(201);
             questionId = (await question.json()).id;
-            expect(await (await call(learner.id, quizPath)).json()).toBeNull();
+            const initialContinuation = await call(learner.id, quizPath);
+            expect(initialContinuation.status).toBe(200);
+            expect(await initialContinuation.json()).toMatchObject({
+                ...cleanContinuation, bloomProgress: { currentLevel: 1, points: 0 },
+            });
             const start = await call(learner.id, '/quiz/start', 'POST', {});
             expect(start.status).toBe(201);
             const { id: sessionId } = await start.json();
@@ -251,7 +269,7 @@ run('HTTP on the full initialized schema as the runtime role', () => {
                 submissionId: randomUUID(), sessionId, questionId, userAnswer: 'Nem',
             });
             expect(missedQuiz.status).toBe(200);
-            expect(await missedQuiz.json()).toMatchObject({ isCorrect: false, topicSlug: 'renal-system' });
+            expect(await missedQuiz.json()).toMatchObject({ isCorrect: false, topicSlug: 'pathophysiology' });
 
             for (let i = 0; i < 2; i++) {
                 const created = await call(admin, '/ecg/cases', 'POST', fixture);
@@ -284,15 +302,17 @@ run('HTTP on the full initialized schema as the runtime role', () => {
             expect(reentered.headers.get('cache-control')).toBe('private, no-store');
             expect(await reentered.json()).toEqual({ caseId, review: true });
             expect(quizRecommendation.headers.get('cache-control')).toBe('private, no-store');
-            expect(await quizRecommendation.json()).toMatchObject({ questionIds: [questionId] });
+            expect(await quizRecommendation.json()).toMatchObject({
+                progressTopicSlug: 'pathophysiology', missedCount: 1, questionIds: [questionId],
+            });
             expect(await (await call(student, '/ecg/continuation')).json()).toBeNull();
-            expect(await (await call(student, quizPath)).json()).toBeNull();
+            expect(await (await call(student, quizPath)).json()).toMatchObject(cleanContinuation);
             const correctedQuiz = await call(learner.id, '/quiz/answer', 'POST', {
                 submissionId: randomUUID(), sessionId, questionId, userAnswer: 'Igen',
             });
             expect(correctedQuiz.status).toBe(200);
             expect(await correctedQuiz.json()).toMatchObject({ isCorrect: true });
-            expect(await (await readAsLearner(quizPath)).json()).toMatchObject({ questionIds: [] });
+            expect(await (await readAsLearner(quizPath)).json()).toMatchObject(cleanContinuation);
             expect((await call(learner.id, path, 'POST', { ...missed, diagnosisId: diagnosis.id })).status).toBe(409);
 
             const corrected = await call(learner.id, path, 'POST', { diagnosisId: diagnosis.id, submissionId: randomUUID() });
