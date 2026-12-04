@@ -1,6 +1,8 @@
 const { Client } = require('pg');
 const jwt = require('jsonwebtoken');
 const { once } = require('node:events');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
 
 jest.mock('../../src/config/db', () => ({ query: jest.fn(), pool: { connect: jest.fn() } }));
 jest.mock('../../src/services/mailService', () => ({}));
@@ -33,8 +35,8 @@ const { app } = require('../../server');
             CREATE TEMP TABLE cohort_members(student_id int);
             CREATE TEMP TABLE admin_audit_log(admin_id int REFERENCES users(id), details jsonb);
             CREATE TEMP TABLE question_performance(question_id int, total_attempts int, success_rate numeric);
-            CREATE TEMP TABLE question_reports(id serial primary key, question_id int, user_id int, status text, admin_notes text,
-                created_at timestamptz DEFAULT now(), updated_at timestamptz);
+            CREATE TEMP TABLE question_reports(id serial primary key, question_id int, user_id int, status text DEFAULT 'pending', admin_notes text,
+                reason_category text, description text, created_at timestamptz DEFAULT now(), updated_at timestamptz);
             SET search_path TO pg_temp;
             INSERT INTO topics(id,parent_id,name_en) VALUES (1,NULL,'Core'),(2,1,'Core section'),(3,2,'Core subsection'),
                 (4,NULL,'Other'),(5,4,'Other section');
@@ -43,6 +45,8 @@ const { app } = require('../../server');
                 (11,'editor@example.org','admin',1),(12,'manager@example.org','admin',NULL),
                 (13,'other@example.org','admin',4),(14,'student@example.org','student',NULL);
         `);
+        const revisionMigration = readFileSync(resolve(__dirname, '../../migrations/077_question_report_revisions.sql'), 'utf8');
+        await pg.query(revisionMigration.replaceAll('public.', 'pg_temp.'));
         db.query.mockImplementation(pg.query.bind(pg));
         db.pool.connect.mockResolvedValue({ query: db.query, release() {} });
         server = app.listen(0, '127.0.0.1');
@@ -61,6 +65,74 @@ const { app } = require('../../server');
     const question = topic_id => ({ topic_id, question_type: 'single_choice', question_text_en: 'Question?',
         options_en: ['A','B'], correct_answer: 'A' });
     const path = '/quiz/admin/questions';
+    test('a student report keeps the served revision through edit, preview and resolution', async () => {
+        const original = {...question(2), question_text_en:'Which answer matches the ECG?',
+            question_text_hu:'Melyik válasz illik az EKG-hoz??', options_hu:['Első', 'Második'],
+            explanation_en:'The findings support the first answer.', explanation_hu:'A lelet az első választ támasztja alá.'};
+        const created = await call(11, path, 'POST', original);
+        expect(created.status).toBe(201);
+        const {id} = await created.json();
+        try {
+            const studentPath = '/quiz/questions/' + id;
+            const served = await (await call(14, studentPath)).json();
+            expect(served).toMatchObject({content_revision:1, question_text_hu:original.question_text_hu});
+            const revised = {...original, explanation_en:'The ECG findings support the first answer.'};
+            expect(await (await call(11, `${path}/${id}`, 'PUT', revised)).json()).toMatchObject({content_revision:2});
+            const report = {questionId:id, questionRevision:served.content_revision, language:'hu',
+                reasonCategory:'translation', description:'Extra punctuation in the Hungarian wording.'};
+            const sent = await call(14, '/reports', 'POST', report);
+            expect(sent.status).toBe(201);
+            const {reportId} = await sent.json();
+            expect((await call(14, '/reports', 'POST', {...report, questionRevision:999})).status).toBe(404);
+            expect((await call(14, '/reports', 'POST', {...report, language:'de'})).status).toBe(400);
+            const reportsPath = `/reports/question/${id}`;
+            const [reported] = await (await call(11, reportsPath)).json();
+            expect(reported).toMatchObject({id:reportId, report_language:'hu', question_revision:1, reason_category:'translation',
+                question_snapshot:{content_revision:1, question_text_hu:original.question_text_hu,
+                    question_text_en:original.question_text_en, explanation_en:original.explanation_en}});
+            expect(await (await call(13, reportsPath)).json()).toEqual([]);
+            const fixed = {...revised, question_text_hu:'Melyik válasz illik az EKG-hoz?'};
+            const edit = await call(11, `${path}/${id}`, 'PUT', fixed);
+            expect(edit.status).toBe(200);
+            expect(await edit.json()).toMatchObject({content_revision:3, question_text_hu:fixed.question_text_hu});
+            expect(await (await call(11, `${path}/${id}`)).json()).toMatchObject({content_revision:3, question_text_hu:fixed.question_text_hu});
+            expect(await (await call(11, `/reports/${reportId}`, 'PATCH', {status:'resolved'})).json())
+                .toMatchObject({status:'resolved', question_revision:1});
+            expect(await (await call(14, studentPath)).json()).toMatchObject({content_revision:3, question_text_hu:fixed.question_text_hu});
+        } finally { await call(11, `${path}/${id}`, 'DELETE'); }
+    });
+    test('coverage shows gaps, scoped reports, and answer counts for the selected Bloom level', async () => {
+        const complete = {...question(2), bloom_level:4, question_text_hu:'Melyik?', options_hu:['Első','Második'],
+            explanation_en:'The first answer fits.', explanation_hu:'Az első válasz illik.'};
+        const incomplete = {...question(2), bloom_level:4};
+        const included = [];
+        for (const item of [complete, incomplete]) {
+            const response = await call(11, path, 'POST', item);
+            expect(response.status).toBe(201);
+            included.push((await response.json()).id);
+        }
+        const [full, gap] = included;
+        try {
+            await pg.query('INSERT INTO responses (question_id,is_correct) VALUES ($1,true),($1,false),($1,false),($1,NULL)', [full]);
+            await pg.query(`INSERT INTO question_reports (question_id,user_id,status) VALUES ($1,14,'pending'),($1,14,'resolved')`, [gap]);
+            const endpoint = `${path}/coverage?topicId=1`;
+            expect((await call(14, endpoint)).status).toBe(403);
+            const response = await call(11, endpoint);
+            expect(response.status).toBe(200);
+            const sections = await response.json();
+            const level = sections.find(item => item.topicId === 2).levels.find(item => item.level === 4);
+            expect(level).toMatchObject({ready:1, pendingReports:1, missingTranslation:1, missingExplanation:1, attempts:3, correct:1});
+            expect(level.questions).toEqual(expect.arrayContaining([
+                expect.objectContaining({id:full, missingTranslation:[], missingExplanation:[], attempts:3, correct:1}),
+                expect.objectContaining({id:gap, missingTranslation:['hu'], missingExplanation:['en','hu'], attempts:0}),
+            ]));
+            expect(await (await call(13, endpoint)).json()).toEqual([]);
+        } finally {
+            await pg.query('DELETE FROM responses WHERE question_id = ANY($1)', [included]);
+            await pg.query('DELETE FROM question_reports WHERE question_id = ANY($1)', [included]);
+            for (const id of included) await call(11, `${path}/${id}`, 'DELETE');
+        }
+    });
     test('single-language authored options survive editing while omissions preserve metadata and difficulty', async () => {
         const payload = {
             ...question(2), question_text_en:'', question_text_hu:'Melyik?', options_en:['', ''], options_hu:['Egy', 'Kettő'],

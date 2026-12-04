@@ -1905,6 +1905,86 @@ class AppLocalizationsEn extends AppLocalizations {
   String get quizFinishPractice => 'Finish and see results';
 
   @override
+  String get quizReportIssue => 'Report issue';
+
+  @override
+  String get quizReportReason => 'Reason';
+
+  @override
+  String get quizReportTranslation => 'Inaccurate translation';
+
+  @override
+  String get quizReportWrongAnswer => 'Incorrect answer key';
+
+  @override
+  String get quizReportMissingExplanation => 'Missing explanation';
+
+  @override
+  String get quizReportConfusing => 'Unclear question or explanation';
+
+  @override
+  String get quizReportTypo => 'Spelling or grammar';
+
+  @override
+  String get quizReportTechnical => 'Technical issue';
+
+  @override
+  String get quizReportOther => 'Other';
+
+  @override
+  String get quizReportDescription => 'Details (optional)';
+
+  @override
+  String get quizReportSend => 'Send report';
+
+  @override
+  String get quizReportSent => 'Report sent. Thank you.';
+
+  @override
+  String get quizReportFailed => 'Could not send the report. Try again.';
+
+  @override
+  String get quizNoAnswerExplanation =>
+      'An explanation is missing in this language.';
+
+  @override
+  String get adminReportEditQuestion => 'Edit question';
+
+  @override
+  String get adminReportCompare => 'Compare versions';
+
+  @override
+  String get adminReportQuestionLoadFailed =>
+      'Could not load the current question. Try again.';
+
+  @override
+  String adminReportLanguage(String language) {
+    return 'Reported in $language';
+  }
+
+  @override
+  String adminReportOriginalVersion(int revision) {
+    return 'Reported version $revision';
+  }
+
+  @override
+  String adminReportCurrentVersion(int revision) {
+    return 'Current version $revision';
+  }
+
+  @override
+  String get adminReportVersionUnavailable =>
+      'The reported version is unavailable.';
+
+  @override
+  String get adminReportCurrentQuestion => 'Current question';
+
+  @override
+  String adminReportSavedAnswer(String answer) {
+    return 'Answer key: $answer';
+  }
+
+  @override
   String get quizPracticeResults => 'Practice results';
 
   @override

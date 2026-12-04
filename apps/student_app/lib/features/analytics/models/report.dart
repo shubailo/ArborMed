@@ -1,3 +1,5 @@
+import '../../../core/models/admin_question.dart';
+
 class Report {
   final int id;
   final int questionId;
@@ -8,6 +10,9 @@ class Report {
   final String? adminNotes;
   final DateTime createdAt;
   final String? reporterEmail;
+  final String? language;
+  final int? questionRevision;
+  final AdminQuestion? reportedQuestion;
 
   Report({
     required this.id,
@@ -19,6 +24,9 @@ class Report {
     this.adminNotes,
     required this.createdAt,
     this.reporterEmail,
+    this.language,
+    this.questionRevision,
+    this.reportedQuestion,
   });
 
   factory Report.fromJson(Map<String, dynamic> json) {
@@ -34,6 +42,12 @@ class Report {
           ? DateTime.parse(json['created_at'])
           : DateTime.now(),
       reporterEmail: json['reporter_email'],
+      language: json['report_language'],
+      questionRevision: json['question_revision'],
+      reportedQuestion: switch (json['question_snapshot']) {
+        final Map<String, dynamic> snapshot => AdminQuestion.fromJson(snapshot),
+        _ => null,
+      },
     );
   }
 }

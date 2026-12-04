@@ -344,6 +344,28 @@ class AdminQuestionProvider with ChangeNotifier {
     }
   }
 
+  Future<AdminQuestion?> fetchQuestionForReport(int questionId) async {
+    final session = actionSession;
+    try {
+      final result = await apiService.get('${ApiEndpoints.quizAdminQuestions}/$questionId');
+      if (session != actionSession) return null;
+      final question = AdminQuestion.fromJson(result as Map<String, dynamic>);
+      return question.id == questionId ? question : null;
+    } catch (e) {
+      debugPrint('Error fetching reported question: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> fetchQuestionCoverage(int? topicId) async {
+    final session = actionSession;
+    final endpoint = Uri(path: ApiEndpoints.quizAdminQuestionCoverage,
+      queryParameters: topicId == null ? null : {'topicId': '$topicId'});
+    final result = await apiService.get(endpoint.toString());
+    if (session != actionSession) return const [];
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
   Future<bool> updateReportStatus(int reportId, String status,
       {String? adminNotes}) async {
     final request = _reportsRequest;

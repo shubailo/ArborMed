@@ -1909,6 +1909,85 @@ class AppLocalizationsHu extends AppLocalizations {
   String get quizFinishPractice => 'Befejezés és eredmények';
 
   @override
+  String get quizReportIssue => 'Hiba jelzése';
+
+  @override
+  String get quizReportReason => 'A jelzés oka';
+
+  @override
+  String get quizReportTranslation => 'Pontatlan fordítás';
+
+  @override
+  String get quizReportWrongAnswer => 'Hibás válaszkulcs';
+
+  @override
+  String get quizReportMissingExplanation => 'Hiányzó magyarázat';
+
+  @override
+  String get quizReportConfusing => 'Félreérthető kérdés vagy magyarázat';
+
+  @override
+  String get quizReportTypo => 'Helyesírási vagy nyelvtani hiba';
+
+  @override
+  String get quizReportTechnical => 'Technikai hiba';
+
+  @override
+  String get quizReportOther => 'Egyéb';
+
+  @override
+  String get quizReportDescription => 'Részletek (nem kötelező)';
+
+  @override
+  String get quizReportSend => 'Jelzés elküldése';
+
+  @override
+  String get quizReportSent => 'Köszönjük, a jelzés megérkezett.';
+
+  @override
+  String get quizReportFailed => 'A jelzés küldése sikertelen. Próbáld újra.';
+
+  @override
+  String get quizNoAnswerExplanation => 'Ezen a nyelven hiányzik a magyarázat.';
+
+  @override
+  String get adminReportEditQuestion => 'Kérdés szerkesztése';
+
+  @override
+  String get adminReportCompare => 'Változatok összehasonlítása';
+
+  @override
+  String get adminReportQuestionLoadFailed =>
+      'A jelenlegi kérdés betöltése sikertelen. Próbáld újra.';
+
+  @override
+  String adminReportLanguage(String language) {
+    return 'A jelzés nyelve: $language';
+  }
+
+  @override
+  String adminReportOriginalVersion(int revision) {
+    return 'Jelzett változat: $revision';
+  }
+
+  @override
+  String adminReportCurrentVersion(int revision) {
+    return 'Jelenlegi változat: $revision';
+  }
+
+  @override
+  String get adminReportVersionUnavailable =>
+      'A jelzett változat nem érhető el.';
+
+  @override
+  String get adminReportCurrentQuestion => 'Jelenlegi kérdés';
+
+  @override
+  String adminReportSavedAnswer(String answer) {
+    return 'Válaszkulcs: $answer';
+  }
+
+  @override
   String get quizPracticeResults => 'A gyakorlás eredménye';
 
   @override

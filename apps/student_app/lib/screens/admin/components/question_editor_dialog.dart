@@ -32,9 +32,10 @@ class QuestionEditorDialog extends StatefulWidget {
   final AdminQuestion? question;
   final List<Map<String, dynamic>> topics;
   final VoidCallback onSaved;
+  final String? initialLanguage;
 
   const QuestionEditorDialog(
-      {super.key, this.question, required this.topics, required this.onSaved});
+      {super.key, this.question, required this.topics, required this.onSaved, this.initialLanguage});
 
   @override
   State<QuestionEditorDialog> createState() => _QuestionEditorDialogState();
@@ -112,7 +113,7 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 2, vsync: this, initialIndex: widget.initialLanguage == 'hu' ? 1 : 0);
     _tabController.addListener(() {
       if (_tabController.indexIsChanging) setState(() {});
     });

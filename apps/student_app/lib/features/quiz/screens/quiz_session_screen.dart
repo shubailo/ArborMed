@@ -278,6 +278,7 @@ class _QuizViewState extends State<_QuizView> with WidgetsBindingObserver {
                   snapshot.data?.bloomProgress == null ? null : snapshot.data?.progressTopicSlug),
               onClose: () => Navigator.pop(context),
               onEcg: _openSuggestedEcg,
+              onReport: controller.reportQuestion,
             ),
           ),
         ),

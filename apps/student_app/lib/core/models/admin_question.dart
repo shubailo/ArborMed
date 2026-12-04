@@ -10,6 +10,7 @@ class AdminQuestion extends CoreQuestion {
   final int attempts;
   final double successRate;
   final int reportCount;
+  final int? contentRevision;
 
   bool get supportsEditing => const {
         'single_choice',
@@ -36,6 +37,7 @@ class AdminQuestion extends CoreQuestion {
     this.attempts = 0,
     this.successRate = 0.0,
     this.reportCount = 0,
+    this.contentRevision,
   });
 
   String? questionLabel(String languageCode) => languageCode == 'hu'
@@ -164,6 +166,7 @@ class AdminQuestion extends CoreQuestion {
       attempts: _integer(json['attempts'] ?? 0, 'attempts'),
       successRate: _rate(json['success_rate']),
       reportCount: _integer(json['report_count'] ?? 0, 'report_count'),
+      contentRevision: json['content_revision'] as int?,
     );
   }
 }

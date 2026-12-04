@@ -38,6 +38,7 @@ router.get('/admin/questions', protect, admin, adminQuestionController.adminGetQ
 router.post('/admin/questions', protect, admin, adminQuestionController.adminCreateQuestion);
 router.post('/admin/questions/bulk', protect, admin, adminQuestionController.adminBulkAction);
 router.get('/admin/questions/template', protect, admin, adminQuestionController.adminDownloadTemplate);
+router.get('/admin/questions/coverage', protect, admin, adminQuestionController.adminQuestionCoverage);
 router.post('/admin/questions/batch', protect, admin, readImportFile, adminQuestionController.adminBatchUpload);
 router.get('/admin/analytics/wall-of-pain', protect, admin, adminQuestionController.getWallOfPain);
 router.put('/admin/questions/:id', protect, admin, adminQuestionController.adminUpdateQuestion);

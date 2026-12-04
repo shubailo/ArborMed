@@ -56,7 +56,7 @@ class PedagogicalEngine {
         if (levelOverride !== null && !isNaN(parseInt(levelOverride))) {
             const overrideLevel = parseInt(levelOverride);
             const overrideRes = await db.query(`
-                SELECT q.*, t.slug AS topic_slug
+                SELECT q.*, t.slug AS topic_slug, t.name_en AS topic_name_en, t.name_hu AS topic_name_hu
                 FROM questions q
                 JOIN topics t ON q.topic_id = t.id
                 WHERE (t.slug = $1 OR t.parent_id = (SELECT id FROM topics WHERE slug = $1))
@@ -91,7 +91,8 @@ class PedagogicalEngine {
 
         // --- 2. SPACED REPETITION (SRS) OVERDUE QUEUE ---
         const dueReview = await db.query(`
-            SELECT q.*, t.slug AS topic_slug, uqp.interval_days AS stability, uqp.easiness_factor AS srs_easiness_factor
+            SELECT q.*, t.slug AS topic_slug, t.name_en AS topic_name_en, t.name_hu AS topic_name_hu,
+                   uqp.interval_days AS stability, uqp.easiness_factor AS srs_easiness_factor
             FROM questions q
             JOIN user_question_progress uqp ON q.id = uqp.question_id
             JOIN topics t ON q.topic_id = t.id
@@ -127,7 +128,8 @@ class PedagogicalEngine {
         // If student failed an L3/L4 clinical reasoning question in this topic,
         // automatically serve an unmastered prerequisite to fill the foundation gap.
         const prerequisite = await db.query(`
-            SELECT candidate.*, target.slug AS topic_slug, failed.id AS failed_id
+            SELECT candidate.*, target.slug AS topic_slug, target.name_en AS topic_name_en,
+                   target.name_hu AS topic_name_hu, failed.id AS failed_id
             FROM responses r
             JOIN questions failed ON failed.id = r.question_id
             JOIN topics source ON source.id = failed.topic_id
@@ -186,7 +188,7 @@ class PedagogicalEngine {
         // the same topic progress that submitAnswer updates for its questions.
         const selection = await db.query(`
             WITH scoped_topics AS (
-                SELECT t.id, t.slug,
+                SELECT t.id, t.slug, t.name_en, t.name_hu,
                        COALESCE(p.current_bloom_level, ${initialBloomSql}) AS study_bloom,
                        COALESCE(p.mastery_score, 0) AS coverage,
                        COALESCE(p.current_streak, 0) AS streak,
@@ -194,7 +196,8 @@ class PedagogicalEngine {
                 FROM topics t LEFT JOIN user_topic_progress p ON p.user_id = $1 AND p.topic_slug = t.slug
                 WHERE t.slug = $2 OR t.parent_id = (SELECT id FROM topics WHERE slug = $2)
             )
-            SELECT q.*, t.slug AS topic_slug, t.study_bloom, t.coverage, t.streak, t.level_count,
+            SELECT q.*, t.slug AS topic_slug, t.name_en AS topic_name_en, t.name_hu AS topic_name_hu,
+                   t.study_bloom, t.coverage, t.streak, t.level_count,
                    (uqp.question_id IS NOT NULL) AS is_review
             FROM scoped_topics t JOIN questions q ON q.topic_id = t.id AND q.bloom_level = t.study_bloom
             LEFT JOIN user_question_progress uqp ON uqp.question_id = q.id AND uqp.user_id = $1

@@ -3608,6 +3608,144 @@ abstract class AppLocalizations {
   /// **'Finish and see results'**
   String get quizFinishPractice;
 
+  /// No description provided for @quizReportIssue.
+  ///
+  /// In en, this message translates to:
+  /// **'Report issue'**
+  String get quizReportIssue;
+
+  /// No description provided for @quizReportReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Reason'**
+  String get quizReportReason;
+
+  /// No description provided for @quizReportTranslation.
+  ///
+  /// In en, this message translates to:
+  /// **'Inaccurate translation'**
+  String get quizReportTranslation;
+
+  /// No description provided for @quizReportWrongAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect answer key'**
+  String get quizReportWrongAnswer;
+
+  /// No description provided for @quizReportMissingExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing explanation'**
+  String get quizReportMissingExplanation;
+
+  /// No description provided for @quizReportConfusing.
+  ///
+  /// In en, this message translates to:
+  /// **'Unclear question or explanation'**
+  String get quizReportConfusing;
+
+  /// No description provided for @quizReportTypo.
+  ///
+  /// In en, this message translates to:
+  /// **'Spelling or grammar'**
+  String get quizReportTypo;
+
+  /// No description provided for @quizReportTechnical.
+  ///
+  /// In en, this message translates to:
+  /// **'Technical issue'**
+  String get quizReportTechnical;
+
+  /// No description provided for @quizReportOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Other'**
+  String get quizReportOther;
+
+  /// No description provided for @quizReportDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Details (optional)'**
+  String get quizReportDescription;
+
+  /// No description provided for @quizReportSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send report'**
+  String get quizReportSend;
+
+  /// No description provided for @quizReportSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Report sent. Thank you.'**
+  String get quizReportSent;
+
+  /// No description provided for @quizReportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not send the report. Try again.'**
+  String get quizReportFailed;
+
+  /// No description provided for @quizNoAnswerExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'An explanation is missing in this language.'**
+  String get quizNoAnswerExplanation;
+
+  /// No description provided for @adminReportEditQuestion.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit question'**
+  String get adminReportEditQuestion;
+
+  /// No description provided for @adminReportCompare.
+  ///
+  /// In en, this message translates to:
+  /// **'Compare versions'**
+  String get adminReportCompare;
+
+  /// No description provided for @adminReportQuestionLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the current question. Try again.'**
+  String get adminReportQuestionLoadFailed;
+
+  /// No description provided for @adminReportLanguage.
+  ///
+  /// In en, this message translates to:
+  /// **'Reported in {language}'**
+  String adminReportLanguage(String language);
+
+  /// No description provided for @adminReportOriginalVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Reported version {revision}'**
+  String adminReportOriginalVersion(int revision);
+
+  /// No description provided for @adminReportCurrentVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Current version {revision}'**
+  String adminReportCurrentVersion(int revision);
+
+  /// No description provided for @adminReportVersionUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The reported version is unavailable.'**
+  String get adminReportVersionUnavailable;
+
+  /// No description provided for @adminReportCurrentQuestion.
+  ///
+  /// In en, this message translates to:
+  /// **'Current question'**
+  String get adminReportCurrentQuestion;
+
+  /// No description provided for @adminReportSavedAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Answer key: {answer}'**
+  String adminReportSavedAnswer(String answer);
+
   /// No description provided for @quizPracticeResults.
   ///
   /// In en, this message translates to:

@@ -262,6 +262,55 @@ void main() {
     expect(find.text('CONTINUE'), findsOneWidget);
   });
 
+  for (final language in ['hu', 'en']) {
+    testWidgets('cardiology feedback explains the answer and reports the shown revision in $language', (t) async {
+      const topic = '$cardiovascularLearningPathTopic-conduction';
+      final item = {...question, 'topic_slug': topic, 'content_revision': 4,
+        'metadata': {'review_concept': {'en': 'AV dissociation', 'hu': 'az AV-disszociációt'}},
+      };
+      when(api.post('/quiz/answer', any)).thenAnswer((call) async => {
+        'submissionId': call.positionalArguments[1]['submissionId'],
+        'isCorrect': false, 'topicSlug': topic, 'correctAnswer': 'True',
+        'explanation': 'The atria and ventricles beat independently.',
+        'explanation_hu': 'A pitvarok és a kamrák egymástól függetlenül működnek.',
+      });
+      when(api.post('/reports', any)).thenAnswer((_) async => {'reportId': 28});
+      when(api.get('/quiz/continuation/$cardiovascularLearningPathTopic')).thenAnswer((_) async => null);
+      await t.pumpWidget(app(QuizSessionScreen(systemName: 'Cardiology',
+          systemSlug: topic, initialData: item), lang: language));
+      final prompt = find.text('Visible quiz question');
+      final labels = AppLocalizations.of(t.element(prompt))!;
+      final controller = t.element(prompt).read<QuizController>();
+      controller.selectAnswer('opt_first');
+      await t.runAsync(controller.submitAnswer);
+      await t.pumpAndSettle();
+      expect(find.text(labels.quizFeedbackReviewConcept(language == 'hu' ? 'az AV-disszociációt' : 'AV dissociation')), findsOneWidget);
+      expect(find.text(labels.quizFeedbackCorrectAnswer(language == 'hu' ? 'Második' : 'True')), findsOneWidget);
+      expect(find.text(language == 'hu' ? 'A pitvarok és a kamrák egymástól függetlenül működnek.'
+          : 'The atria and ventricles beat independently.'), findsOneWidget);
+      await t.tap(find.text(labels.quizReportIssue));
+      await t.pumpAndSettle();
+      await t.tap(find.byType(DropdownButtonFormField<String>));
+      await t.pumpAndSettle();
+      await t.tap(find.text(labels.quizReportTranslation).last);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), 'Example report');
+      await t.tap(find.text(labels.quizReportSend));
+      await t.pumpAndSettle();
+      verify(api.post('/reports', {
+        'questionId': 7, 'questionRevision': 4, 'language': language,
+        'reasonCategory': 'translation', 'description': 'Example report',
+      })).called(1);
+      expect(find.text(labels.quizReportSent), findsOneWidget);
+      await t.ensureVisible(find.text(labels.quizFinishPractice));
+      await t.pump();
+      await t.tap(find.text(labels.quizFinishPractice));
+      await t.pumpAndSettle();
+      expect(find.text(labels.quizPracticeResults), findsOneWidget);
+      expect(find.text(labels.quizReportIssue), findsOneWidget);
+    });
+  }
+
   for (final (language, size) in [('en', const Size(1024, 800)), ('hu', const Size(360, 640))]) {
     testWidgets('Bloom demotion opens the right foundation and restores level practice in $language', (t) async {
       await t.binding.setSurfaceSize(size);

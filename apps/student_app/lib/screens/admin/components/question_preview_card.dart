@@ -7,8 +7,9 @@ class QuestionPreviewCard extends StatelessWidget {
   final AdminQuestion? question;
   final String language; // 'en' or 'hu'
   final ImageProvider? draftImage;
+  final bool showSolution;
 
-  const QuestionPreviewCard({super.key, this.question, this.language = 'en', this.draftImage});
+  const QuestionPreviewCard({super.key, this.question, this.language = 'en', this.draftImage, this.showSolution = false});
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +46,8 @@ class QuestionPreviewCard extends StatelessWidget {
     }
 
     final q = question!;
+    final labels = AppLocalizations.of(context)!;
+    final explanation = language == 'hu' ? q.explanationHu : q.explanation;
     final questionMap = <String, dynamic>{
       'id': q.id,
       'question_text_en': q.text,
@@ -101,6 +104,12 @@ class QuestionPreviewCard extends StatelessWidget {
                     null,
                     (_) {}, // No-op
                   ),
+                  if (showSolution) ...[
+                    const SizedBox(height: 16),
+                    Text(labels.adminReportSavedAnswer(_answer(q))),
+                    const SizedBox(height: 8),
+                    Text(explanation ?? labels.quizNoAnswerExplanation),
+                  ],
                 ],
               ),
             ),
@@ -124,6 +133,11 @@ class QuestionPreviewCard extends StatelessWidget {
       ),
     );
   }
+
+  String _answer(AdminQuestion question) => question.answerKeys.map((key) {
+        final choice = question.choiceIndex(key);
+        return choice == null ? key.toString() : question.choices[choice].label(language);
+      }).join(', ');
 
   Widget _buildMockChip(String label) {
     return Container(

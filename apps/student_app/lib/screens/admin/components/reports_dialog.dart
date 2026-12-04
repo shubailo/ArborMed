@@ -5,7 +5,11 @@ import '../../../generated/l10n/app_localizations.dart';
 import '../../../../theme/cozy_theme.dart';
 import 'admin_timestamp.dart';
 import '../../../services/admin_question_provider.dart';
+import '../../../features/quiz/providers/topic_provider.dart';
+import '../../../features/quiz/widgets/questions/report_issue_dialog.dart';
 import 'package:arbor_med/features/analytics/models/report.dart';
+import 'question_editor_dialog.dart';
+import 'report_question_preview.dart';
 
 class ReportsDialog extends StatefulWidget {
   final int questionId;
@@ -19,6 +23,7 @@ class ReportsDialog extends StatefulWidget {
 
 class _ReportsDialogState extends State<ReportsDialog> {
   final _saving = <int>{};
+  bool _openingQuestion = false;
 
   @override
   void initState() {
@@ -119,6 +124,7 @@ class _ReportsDialogState extends State<ReportsDialog> {
   }
 
   Widget _buildReportItem(Report report, CozyPalette palette) {
+    final labels = AppLocalizations.of(context)!;
     final isPending = report.status == 'pending';
 
     return Padding(
@@ -147,7 +153,7 @@ class _ReportsDialogState extends State<ReportsDialog> {
                 ),
               ),
               Text(
-                report.reasonCategory.toUpperCase(),
+                questionReportReason(labels, report.reasonCategory),
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
@@ -158,6 +164,10 @@ class _ReportsDialogState extends State<ReportsDialog> {
                 adminTimestamp(context, report.createdAt),
                 style: TextStyle(fontSize: 11, color: palette.textSecondary),
               ),
+              if (report.language case final language?)
+                Text(labels.adminReportLanguage(language == 'hu' ? 'Magyar' : 'English')),
+              if (report.questionRevision case final revision?)
+                Text(labels.adminReportOriginalVersion(revision)),
             ],
           ),
           const SizedBox(height: 8),
@@ -186,6 +196,20 @@ class _ReportsDialogState extends State<ReportsDialog> {
                 ),
               ),
             ),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed: _openingQuestion ? null : () => _openQuestion(report, edit: true),
+                icon: const Icon(Icons.edit_outlined),
+                label: Text(labels.adminReportEditQuestion),
+              ),
+              TextButton(
+                onPressed: _openingQuestion ? null : () => _openQuestion(report, edit: false),
+                child: Text(labels.adminReportCompare),
+              ),
+            ],
+          ),
           if (isPending) ...[
             const SizedBox(height: 12),
             Wrap(
@@ -236,6 +260,57 @@ class _ReportsDialogState extends State<ReportsDialog> {
       default:
         return Colors.blue;
     }
+  }
+
+  Future<void> _openQuestion(Report report, {required bool edit}) async {
+    if (_openingQuestion) return;
+    final provider = context.read<AdminQuestionProvider>();
+    final session = provider.actionSession;
+    bool currentSession() => mounted && session == provider.actionSession;
+    setState(() => _openingQuestion = true);
+    try {
+      var current = await provider.fetchQuestionForReport(report.questionId);
+      if (!currentSession()) return;
+      if (current == null) {
+        _showQuestionLoadError();
+        return;
+      }
+      if (edit && current.supportsEditing) {
+        var saved = false;
+        final question = current;
+        final topics = context.read<TopicProvider?>()?.topics ?? const <Map<String, dynamic>>[];
+        await showDialog<void>(
+          context: context,
+          builder: (_) => QuestionEditorDialog(
+            question: question,
+            topics: topics,
+            initialLanguage: report.language,
+            onSaved: () => saved = true,
+          ),
+        );
+        if (!saved || !currentSession()) return;
+        widget.onChanged?.call();
+        current = await provider.fetchQuestionForReport(report.questionId);
+        if (!currentSession()) return;
+        if (current == null) {
+          _showQuestionLoadError();
+          return;
+        }
+      }
+      final savedQuestion = current;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => ReportQuestionPreview(report: report, current: savedQuestion),
+      );
+    } finally {
+      if (mounted) setState(() => _openingQuestion = false);
+    }
+  }
+
+  void _showQuestionLoadError() {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(AppLocalizations.of(context)!.adminReportQuestionLoadFailed),
+    ));
   }
 
   void _updateStatus(int reportId, String status) async {

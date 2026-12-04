@@ -5,6 +5,7 @@ import '../../../theme/cozy_theme.dart';
 import '../../../widgets/cozy/cozy_panel.dart';
 import '../models/quiz_learning_path.dart';
 import 'questions/question_renderer_registry.dart';
+import 'questions/report_issue_dialog.dart';
 
 class QuizPracticeSummary extends StatelessWidget {
   const QuizPracticeSummary({
@@ -18,6 +19,7 @@ class QuizPracticeSummary extends StatelessWidget {
     required this.onContinue,
     required this.onClose,
     required this.onEcg,
+    required this.onReport,
   });
 
   final String topic;
@@ -29,6 +31,8 @@ class QuizPracticeSummary extends StatelessWidget {
   final ValueChanged<List<int>> onContinue;
   final VoidCallback onClose;
   final ValueChanged<int> onEcg;
+  final Future<void> Function(Map<String, dynamic> question, String language,
+      String reason, String description) onReport;
 
   @override
   Widget build(BuildContext context) {
@@ -55,8 +59,10 @@ class QuizPracticeSummary extends StatelessWidget {
     final reviewIds = bloom?.reviewQuestionIds ?? const <int>[];
     final resume = isReview && bloom?.focusSlug != null &&
         bloom?.exhausted == false && bloom?.waitingForHigher == false && bloom?.pendingPromotion == false;
-    final nextIds = bloom == null ? recommendation?.questionIds ?? missedIds.toList()
-        : resume ? const <int>[] : reviewIds;
+    final recommendedIds = recommendation?.questionIds ?? missedIds.toList();
+    final levelChanged = bloom?.transition == 'PROMOTION' || bloom?.transition == 'DEMOTION';
+    final useMissedQuestions = bloom == null || (!resume && !isReview && !levelChanged && reviewIds.isEmpty);
+    final nextIds = useMissedQuestions ? recommendedIds : resume ? const <int>[] : reviewIds;
     final language = Localizations.localeOf(context).languageCode;
     final recommendedName = recommendation?.name(language);
     final recommendedCount = recommendation?.missedCount ?? 0;
@@ -108,16 +114,20 @@ class QuizPracticeSummary extends StatelessWidget {
                             : strings.quizPracticeMissedThisRound,
                         style: theme.textTheme.titleMedium),
                     for (final entry in missed)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(_prompt(context, entry.value, strings)),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_prompt(context, entry.value, strings)),
+                          ReportIssueButton(onSubmit: (language, reason, description) =>
+                              onReport(entry.value.question, language, reason, description)),
+                        ],
                       ),
                   ],
-                  if (bloom == null && nextIds.any((id) => !missedIds.contains(id))) ...[
+                  if (useMissedQuestions && nextIds.any((id) => !missedIds.contains(id))) ...[
                     const SizedBox(height: 12),
                     Text(strings.quizEarlierQuestionsToReview),
                   ],
-                  if (bloom == null && recommendedName != null && recommendedCount > 0) ...[
+                  if (useMissedQuestions && recommendedName != null && recommendedCount > 0) ...[
                     const SizedBox(height: 12),
                     Text(strings.quizRecommendationReason(
                         recommendedName, recommendedCount)),
@@ -155,6 +165,8 @@ class QuizPracticeSummary extends StatelessWidget {
                         nextIds.isEmpty ? Icons.arrow_forward : Icons.replay),
                     label: Text(recommendationLoading
                         ? strings.quizCheckingRecommendation
+                        : useMissedQuestions && nextIds.isNotEmpty
+                            ? strings.quizRetryMissedQuestions
                         : bloom != null && nextIds.isEmpty
                             ? strings.quizBloomResumeAssessment
                         : bloom?.hasFoundation == true

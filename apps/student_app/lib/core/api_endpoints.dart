@@ -27,6 +27,7 @@ class ApiEndpoints {
   static const String quizLearningPaths = '$quizPrefix/learning-paths';
   static const String quizAdminTopics = '$quizPrefix/admin/topics';
   static const String quizAdminQuestions = '$quizPrefix/admin/questions';
+  static const String quizAdminQuestionCoverage = '$quizAdminQuestions/coverage';
   static const String quizStart = '$quizPrefix/start';
   static const String quizAnswer = '$quizPrefix/answer';
 

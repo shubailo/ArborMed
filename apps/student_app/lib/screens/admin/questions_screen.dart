@@ -10,6 +10,7 @@ import 'components/batch_upload_dialog.dart';
 import 'package:arbor_med/core/models/admin_question.dart';
 import 'package:arbor_med/features/analytics/models/ecg_case.dart';
 import 'package:arbor_med/features/quiz/providers/topic_provider.dart';
+import 'components/question_coverage_dialog.dart';
 import '../../../services/admin_question_provider.dart';
 import '../../../services/admin_user_provider.dart';
 import '../../../theme/cozy_theme.dart';
@@ -581,6 +582,16 @@ class AdminQuestionsScreenState extends State<AdminQuestionsScreen> {
             ),
           ],
         ),
+
+        if (_selectedType != 'ecg')
+          IconButton(
+            tooltip: l.adminQuestionCoverage,
+            icon: const Icon(Icons.bar_chart_outlined),
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => QuestionCoverageDialog(topicId: _selectedTopicId ?? _currentSubjectId),
+            ),
+          ),
 
         // Stats Chip
         if (_selectedType != 'ecg' || (!questionProvider.ecgCasesLoading && !questionProvider.ecgCasesFailed))

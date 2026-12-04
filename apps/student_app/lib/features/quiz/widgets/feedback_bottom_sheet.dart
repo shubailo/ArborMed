@@ -10,7 +10,9 @@ class FeedbackBottomSheet extends StatelessWidget {
   final String explanation;
   final VoidCallback onContinue;
   final VoidCallback? onFinish;
-  final dynamic questionId;
+  final SubmitQuestionReport? onReport;
+  final String? correctAnswerLabel;
+  final String? reviewConcept;
 
   const FeedbackBottomSheet({
     super.key,
@@ -18,12 +20,15 @@ class FeedbackBottomSheet extends StatelessWidget {
     required this.explanation,
     required this.onContinue,
     this.onFinish,
-    this.questionId,
+    this.onReport,
+    this.correctAnswerLabel,
+    this.reviewConcept,
   });
 
   @override
   Widget build(BuildContext context) {
     final palette = CozyTheme.of(context);
+    final labels = AppLocalizations.of(context)!;
 
     // App Design colors
     final isCorrectColor = palette.success;
@@ -96,29 +101,17 @@ class FeedbackBottomSheet extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (questionId != null)
-                    Positioned(
-                      right: -8,
-                      top: -8,
-                      child: TextButton.icon(
-                        icon: Icon(Icons.flag_outlined,
-                            size: 16, color: palette.textSecondary),
-                        label: Text(isHu ? "Hiba jelentése" : "Report Issue",
-                            style: TextStyle(
-                                color: palette.textSecondary, fontSize: 12)),
-                        onPressed: () {
-                          showDialog(
-                            context: context,
-                            builder: (_) =>
-                                ReportIssueDialog(questionId: questionId),
-                          );
-                        },
-                      ),
-                    ),
                 ],
               ),
 
-              if (explanation.isNotEmpty) ...[
+              if (!isCorrect && correctAnswerLabel != null) ...[
+                const SizedBox(height: 16),
+                Text(labels.quizFeedbackCorrectAnswer(correctAnswerLabel!)),
+              ],
+              if (explanation.isEmpty) ...[
+                const SizedBox(height: 12),
+                Text(labels.quizNoAnswerExplanation),
+              ] else ...[
                 const SizedBox(height: 20),
                 Container(
                   padding: const EdgeInsets.all(20),
@@ -147,6 +140,14 @@ class FeedbackBottomSheet extends StatelessWidget {
                   ),
                 ),
               ],
+
+              if (reviewConcept != null && reviewConcept!.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(labels.quizFeedbackReviewConcept(reviewConcept!)),
+              ],
+
+              if (onReport case final report?)
+                Align(alignment: Alignment.centerRight, child: ReportIssueButton(onSubmit: report)),
 
               const SizedBox(height: 24),
 

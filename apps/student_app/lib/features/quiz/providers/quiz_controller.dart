@@ -26,6 +26,21 @@ class QuizController extends ChangeNotifier {
   Iterable<QuizPracticeAttempt> get practiceAttempts => _practiceAttempts.values;
   bool get tracksLearningPath => systemSlug != 'review' && systemSlug != 'ecg';
   bool get isTargetedReview => _isReviewMode;
+
+  Future<void> reportQuestion(Map<String, dynamic> question, String language,
+      String reason, String description) async {
+    if (_disposed || _apiService.userId != _userId) {
+      throw StateError('The study account changed');
+    }
+    await _apiService.post('/reports', {
+      'questionId': question['id'],
+      if (question['content_revision'] case final int revision)
+        'questionRevision': revision,
+      'language': language,
+      'reasonCategory': reason,
+      'description': description,
+    });
+  }
   bool get usesConfirmedBloom => _bloomResponseId != null;
   BigInt? _bloomResponseId;
   int _progressRevision = 0;

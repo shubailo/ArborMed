@@ -329,7 +329,8 @@ exports.getQuestionTypes = catchAsync(async (req, res, _next) => {
 exports.getQuestionById = catchAsync(async (req, res, next) => {
   const id = positiveId(req.params.id);
   if (id === null) return next(new AppError('Invalid question ID', 400));
-  const result = await db.query('SELECT q.*, t.slug AS topic_slug FROM questions q JOIN topics t ON t.id = q.topic_id WHERE q.id = $1', [id]);
+  const result = await db.query(`SELECT q.*, t.slug AS topic_slug, t.name_en AS topic_name_en, t.name_hu AS topic_name_hu
+    FROM questions q JOIN topics t ON t.id = q.topic_id WHERE q.id = $1`, [id]);
   if (result.rows.length === 0) {
     return next(new AppError('Question not found', 404));
   }

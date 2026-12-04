@@ -1,58 +1,90 @@
 import 'package:flutter/material.dart';
-import 'package:arbor_med/services/api_service.dart';
+
+import '../../../../generated/l10n/app_localizations.dart';
+
+typedef SubmitQuestionReport = Future<void> Function(
+    String language, String reason, String description);
+
+String questionReportReason(AppLocalizations labels, String reason) => switch (reason) {
+      'translation' => labels.quizReportTranslation,
+      'wrong_answer' || 'incorrect_answer' => labels.quizReportWrongAnswer,
+      'missing_explanation' => labels.quizReportMissingExplanation,
+      'confusing' => labels.quizReportConfusing,
+      'typo' => labels.quizReportTypo,
+      'technical' => labels.quizReportTechnical,
+      'other' => labels.quizReportOther,
+      _ => reason,
+    };
+
+class ReportIssueButton extends StatelessWidget {
+  const ReportIssueButton({super.key, required this.onSubmit});
+
+  final SubmitQuestionReport onSubmit;
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = AppLocalizations.of(context)!;
+    return TextButton.icon(
+      icon: const Icon(Icons.flag_outlined, size: 18),
+      label: Text(labels.quizReportIssue),
+      onPressed: () async {
+        final language = Localizations.localeOf(context).languageCode;
+        final reported = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => ReportIssueDialog(
+            onSubmit: (reason, description) => onSubmit(language, reason, description),
+          ),
+        );
+        if (reported == true && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(labels.quizReportSent)));
+        }
+      },
+    );
+  }
+}
 
 class ReportIssueDialog extends StatefulWidget {
-  final int questionId;
+  const ReportIssueDialog({super.key, required this.onSubmit});
 
-  const ReportIssueDialog({super.key, required this.questionId});
+  final Future<void> Function(String reason, String description) onSubmit;
 
   @override
   State<ReportIssueDialog> createState() => _ReportIssueDialogState();
 }
 
 class _ReportIssueDialogState extends State<ReportIssueDialog> {
-  String? _selectedReason;
-  final TextEditingController _descriptionController = TextEditingController();
-  bool _isSubmitting = false;
-
-  final List<Map<String, String>> _reasons = [
-    {'value': 'wrong_answer', 'label': 'Wrong Answer'},
-    {'value': 'typo', 'label': 'Typo / Grammar'},
-    {'value': 'confusing', 'label': 'Confusing Explanation'},
-    {'value': 'technical', 'label': 'Technical Issue'},
-    {'value': 'other', 'label': 'Other'},
+  static const _reasons = [
+    'translation', 'wrong_answer', 'missing_explanation', 'confusing',
+    'typo', 'technical', 'other',
   ];
 
-  Future<void> _submitData() async {
-    if (_selectedReason == null) return;
+  final _description = TextEditingController();
+  String? _reason;
+  bool _submitting = false;
+  bool _failed = false;
 
+  @override
+  void dispose() {
+    _description.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final reason = _reason;
+    if (reason == null || _submitting) return;
     setState(() {
-      _isSubmitting = true;
+      _submitting = true;
+      _failed = false;
     });
-
     try {
-      await ApiService().post('/reports', {
-        'questionId': widget.questionId,
-        'reasonCategory': _selectedReason,
-        'description': _descriptionController.text,
-      });
-
-      if (mounted) {
-        Navigator.of(context).pop(true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Report submitted. Thank you!')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error submitting report: $e')));
-      }
-    } finally {
+      await widget.onSubmit(reason, _description.text.trim());
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
       if (mounted) {
         setState(() {
-          _isSubmitting = false;
+          _submitting = false;
+          _failed = true;
         });
       }
     }
@@ -60,80 +92,52 @@ class _ReportIssueDialogState extends State<ReportIssueDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Report Issue'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('What seems to be the problem?'),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: _selectedReason,
-              hint: const Text('Select a reason'),
-              items: _reasons.map((reason) {
-                return DropdownMenuItem<String>(
-                  value: reason['value'],
-                  child: Text(reason['label']!),
-                );
-              }).toList(),
-              onChanged: (value) {
-                setState(() {
-                  _selectedReason = value;
-                });
-              },
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
+    final labels = AppLocalizations.of(context)!;
+    return PopScope(
+      canPop: !_submitting,
+      child: AlertDialog(
+        title: Text(labels.quizReportIssue),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _reason,
+                isExpanded: true,
+                decoration: InputDecoration(labelText: labels.quizReportReason),
+                items: [
+                  for (final reason in _reasons)
+                    DropdownMenuItem(value: reason, child: Text(questionReportReason(labels, reason))),
+                ],
+                onChanged: _submitting ? null : (value) => setState(() => _reason = value),
               ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _descriptionController,
-              decoration: const InputDecoration(
-                labelText: 'Additional Details (Optional)',
-                border: OutlineInputBorder(),
-                alignLabelWithHint: true,
+              const SizedBox(height: 16),
+              TextField(
+                controller: _description,
+                enabled: !_submitting,
+                decoration: InputDecoration(labelText: labels.quizReportDescription),
+                maxLines: 3,
               ),
-              maxLines: 3,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) {
-                if (_selectedReason != null && !_isSubmitting) {
-                  _submitData();
-                }
-              },
-            ),
-          ],
+              if (_failed) ...[
+                const SizedBox(height: 12),
+                Semantics(liveRegion: true, child: Text(labels.quizReportFailed)),
+              ],
+            ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _submitting ? null : () => Navigator.pop(context),
+            child: Text(labels.cancel),
+          ),
+          FilledButton(
+            onPressed: _reason == null || _submitting ? null : _submit,
+            child: _submitting
+                ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : Text(labels.quizReportSend),
+          ),
+        ],
       ),
-      actions: [
-        Tooltip(
-          message: 'Cancel reporting issue',
-          child: TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-        ),
-        Tooltip(
-          message: 'Submit issue report',
-          child: ElevatedButton(
-            onPressed: (_selectedReason == null || _isSubmitting)
-                ? null
-                : _submitData,
-            child: _isSubmitting
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Submit'),
-          ),
-        ),
-      ],
     );
   }
 }

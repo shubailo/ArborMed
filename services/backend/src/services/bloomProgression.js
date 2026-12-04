@@ -105,7 +105,7 @@ function snapshot(progress) {
 
 async function levelQuestions(client, scope, level, userId = null, visit = null, topicIds = scope.topic_ids) {
     const { rows } = await client.query(`
-        SELECT q.*, t.slug AS topic_slug,
+        SELECT q.*, t.slug AS topic_slug, t.name_en AS topic_name_en, t.name_hu AS topic_name_hu,
                (r.id IS NOT NULL) AS bloom_spent
         FROM questions q JOIN topics t ON t.id = q.topic_id
         LEFT JOIN responses r ON r.user_id = $3 AND r.bloom_topic_slug = $4
@@ -139,7 +139,7 @@ async function selectQuestion(userId, scope, excludedIds) {
     const question = choices[Math.floor(Math.random() * choices.length)];
     if (!question) {
         const { rows } = await db.query(`
-            SELECT q.*, t.slug AS topic_slug FROM questions q
+            SELECT q.*, t.slug AS topic_slug, t.name_en AS topic_name_en, t.name_hu AS topic_name_hu FROM questions q
             JOIN topics t ON t.id = q.topic_id
             WHERE q.active AND q.topic_id = ANY($1::int[]) AND q.id <> ALL($2::int[])
             ORDER BY abs(COALESCE(q.bloom_level, 1) - $3), q.bloom_level, q.id

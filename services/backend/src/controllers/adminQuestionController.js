@@ -3,6 +3,8 @@ const { validOptions } = require('../services/questionTypes/choiceSchema');
 const { optionSource } = require('../services/questionTypes/choiceOptions');
 const gradeableQuestion = require('../services/questionTypes/gradeableQuestion');
 const questionTypeRegistry = require('../services/questionTypes/registry');
+const questionContentCoverage = require('../services/questionTypes/questionContentCoverage');
+const { positiveId } = require('../utils/quizIds');
 const AdminExcelService = require('../services/adminExcelService');
 const AppError = require('../utils/AppError');
 const catchAsync = require('../utils/catchAsync');
@@ -698,4 +700,59 @@ exports.getQuestionAnalytics = catchAsync(async (req, res) => {
 
 exports.adminGetQuestion = catchAsync(async (req, res) => {
   res.json(await readQuestion(req.user, req.params.id));
+});
+
+exports.adminQuestionCoverage = catchAsync(async (req, res, next) => {
+  const rawTopic = req.query.topicId;
+  const topicId = rawTopic == null ? null : positiveId(rawTopic);
+  if (rawTopic != null && topicId === null) return next(new AppError('Invalid topic ID.', 400));
+  const scope = await questionScope(req.user);
+  const params = [topicId];
+  const allowedQuestion = questionFilter(scope, params);
+  const allowedTopic = scope.topics === null ? 'TRUE' : `(t.id = ANY($${params.length}::int[]) OR q.id IS NOT NULL)`;
+  const { rows } = await db.query(`
+    WITH RECURSIVE selected(id) AS (
+      SELECT id FROM topics WHERE id = $1
+      UNION SELECT t.id FROM topics t JOIN selected s ON t.parent_id = s.id
+    )
+    SELECT t.id AS section_id, t.name_en AS section_en, t.name_hu AS section_hu, q.*,
+           scored.attempts, scored.correct, reports.pending
+    FROM topics t LEFT JOIN questions q ON q.topic_id = t.id AND ${allowedQuestion}
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS attempts, COUNT(*) FILTER (WHERE is_correct)::int AS correct
+      FROM responses WHERE question_id = q.id AND is_correct IS NOT NULL
+    ) scored ON q.id IS NOT NULL
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::int AS pending FROM question_reports WHERE question_id = q.id AND status = 'pending'
+    ) reports ON q.id IS NOT NULL
+    WHERE ($1::int IS NULL OR t.id IN (SELECT id FROM selected)) AND ${allowedTopic}
+      AND (q.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM topics child WHERE child.parent_id = t.id))
+    ORDER BY t.name_en, t.id, q.bloom_level, q.id`, params);
+
+  const sectionFor = new Map();
+  const newLevel = level => ({ level, ready: 0, pendingReports: 0, missingTranslation: 0,
+    missingExplanation: 0, attempts: 0, correct: 0, questions: [] });
+  for (const row of rows) {
+    if (!sectionFor.has(row.section_id)) {
+      sectionFor.set(row.section_id, { topicId: row.section_id, nameEn: row.section_en, nameHu: row.section_hu,
+        levels: new Map([1, 2, 3, 4].map(level => [level, newLevel(level)])) });
+    }
+    if (row.id == null) continue;
+    const section = sectionFor.get(row.section_id);
+    const grade = row.bloom_level ?? 1;
+    const level = section.levels.get(grade) ?? newLevel(grade);
+    section.levels.set(grade, level);
+    const quality = questionContentCoverage(row);
+    if (row.active && quality.gradeable && !quality.missingTranslation.length) level.ready++;
+    if (quality.missingTranslation.length) level.missingTranslation++;
+    if (quality.missingExplanation.length) level.missingExplanation++;
+    level.attempts += row.attempts;
+    level.correct += row.correct;
+    level.pendingReports += row.pending;
+    level.questions.push({ id: row.id, titleEn: row.question_text_en, titleHu: row.question_text_hu,
+      active: row.active === true, ...quality, attempts: row.attempts, correct: row.correct, pendingReports: row.pending });
+  }
+  res.set('Cache-Control', 'private, no-store');
+  res.json([...sectionFor.values()].map(({ levels, ...section }) => ({ ...section,
+    levels: [...levels.values()].sort((first, second) => first.level - second.level) })));
 });
