@@ -114,13 +114,9 @@ class QuizPracticeSummary extends StatelessWidget {
                             : strings.quizPracticeMissedThisRound,
                         style: theme.textTheme.titleMedium),
                     for (final entry in missed)
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(_prompt(context, entry.value, strings)),
-                          ReportIssueButton(onSubmit: (language, reason, description) =>
-                              onReport(entry.value.question, language, reason, description)),
-                        ],
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(_prompt(context, entry.value, strings)),
                       ),
                   ],
                   if (useMissedQuestions && nextIds.any((id) => !missedIds.contains(id))) ...[
@@ -182,6 +178,12 @@ class QuizPracticeSummary extends StatelessWidget {
                       onPressed: () => onContinue(reviewIds),
                       child: Text(bloom?.hasFoundation == true ? strings.quizBloomStartFoundation : strings.quizBloomStartReview),
                     ),
+                  if (latest.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () => _reportFromSummary(context, latest.values, strings),
+                      icon: const Icon(Icons.flag_outlined, size: 18),
+                      label: Text(strings.quizReportIssue),
+                    ),
                   TextButton(
                       style: TextButton.styleFrom(
                           foregroundColor: palette.textPrimary),
@@ -194,6 +196,26 @@ class QuizPracticeSummary extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _reportFromSummary(BuildContext context,
+      Iterable<QuizPracticeAttempt> answered, AppLocalizations strings) async {
+    final selected = answered.length == 1 ? answered.single : await showDialog<QuizPracticeAttempt>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        title: Text(strings.quizReportIssue),
+        children: [
+          for (final attempt in answered)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialog, attempt),
+              child: Text(_prompt(context, attempt, strings)),
+            ),
+        ],
+      ),
+    );
+    if (selected == null || !context.mounted) return;
+    await showQuestionReport(context, (language, reason, description) =>
+      onReport(selected.question, language, reason, description));
   }
 
   String _prompt(BuildContext context, QuizPracticeAttempt attempt,

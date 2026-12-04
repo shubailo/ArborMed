@@ -266,11 +266,10 @@ class _ReportsDialogState extends State<ReportsDialog> {
     if (_openingQuestion) return;
     final provider = context.read<AdminQuestionProvider>();
     final session = provider.actionSession;
-    bool currentSession() => mounted && session == provider.actionSession;
     setState(() => _openingQuestion = true);
     try {
       var current = await provider.fetchQuestionForReport(report.questionId);
-      if (!currentSession()) return;
+      if (!mounted || session != provider.actionSession) return;
       if (current == null) {
         _showQuestionLoadError();
         return;
@@ -288,10 +287,10 @@ class _ReportsDialogState extends State<ReportsDialog> {
             onSaved: () => saved = true,
           ),
         );
-        if (!saved || !currentSession()) return;
+        if (!mounted || !saved || session != provider.actionSession) return;
         widget.onChanged?.call();
         current = await provider.fetchQuestionForReport(report.questionId);
-        if (!currentSession()) return;
+        if (!mounted || session != provider.actionSession) return;
         if (current == null) {
           _showQuestionLoadError();
           return;

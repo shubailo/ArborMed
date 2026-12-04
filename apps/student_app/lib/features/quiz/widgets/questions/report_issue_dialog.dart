@@ -16,6 +16,21 @@ String questionReportReason(AppLocalizations labels, String reason) => switch (r
       _ => reason,
     };
 
+Future<void> showQuestionReport(BuildContext context, SubmitQuestionReport onSubmit) async {
+  final labels = AppLocalizations.of(context)!;
+  final language = Localizations.localeOf(context).languageCode;
+  final reported = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => ReportIssueDialog(
+      onSubmit: (reason, description) => onSubmit(language, reason, description),
+    ),
+  );
+  if (reported == true && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(labels.quizReportSent)));
+  }
+}
+
 class ReportIssueButton extends StatelessWidget {
   const ReportIssueButton({super.key, required this.onSubmit});
 
@@ -27,19 +42,7 @@ class ReportIssueButton extends StatelessWidget {
     return TextButton.icon(
       icon: const Icon(Icons.flag_outlined, size: 18),
       label: Text(labels.quizReportIssue),
-      onPressed: () async {
-        final language = Localizations.localeOf(context).languageCode;
-        final reported = await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => ReportIssueDialog(
-            onSubmit: (reason, description) => onSubmit(language, reason, description),
-          ),
-        );
-        if (reported == true && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(labels.quizReportSent)));
-        }
-      },
+      onPressed: () => showQuestionReport(context, onSubmit),
     );
   }
 }

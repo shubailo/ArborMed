@@ -15,7 +15,7 @@ class QuestionCoverageDialog extends StatefulWidget {
 
 class _QuestionCoverageDialogState extends State<QuestionCoverageDialog> {
   late Future<List<Map<String, dynamic>>> _sections;
-  late (int, int) _session;
+  late final (int, int) _session;
 
   @override
   void initState() {

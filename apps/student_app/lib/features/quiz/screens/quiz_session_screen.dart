@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:arbor_med/services/auth_provider.dart';
-import 'package:arbor_med/services/locale_provider.dart';
 import 'package:arbor_med/features/quiz/providers/question_cache_service.dart';
 import 'package:arbor_med/theme/cozy_theme.dart';
 import 'package:arbor_med/widgets/cozy/floating_medical_icons.dart';
@@ -78,6 +77,7 @@ class _QuizSessionScreenState extends State<QuizSessionScreen> {
       );
     }
     final queue = context.read<SubmissionQueue>();
+    final language = Localizations.localeOf(context).languageCode;
     return ChangeNotifierProvider(
       key: ValueKey(_round),
       create: (context) => QuizController(
@@ -91,7 +91,7 @@ class _QuizSessionScreenState extends State<QuizSessionScreen> {
         initialQuestion: _round == 0 ? widget.initialData : null,
         initialSessionId: _round == 0 ? widget.sessionId : null,
         questionIds: _questionIds,
-        languageCode: context.read<LocaleProvider>().locale.languageCode,
+        languageCode: language,
       ),
       child: _QuizView(onContinuePractice: (ids, topic) {
         setState(() {

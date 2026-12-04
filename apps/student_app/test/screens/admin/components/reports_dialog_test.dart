@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:arbor_med/generated/l10n/app_localizations.dart';
 import 'package:arbor_med/features/quiz/providers/topic_provider.dart';
 import 'package:arbor_med/screens/admin/components/question_editor_dialog.dart';
+import 'package:arbor_med/screens/admin/components/question_coverage_dialog.dart';
 import 'package:arbor_med/screens/admin/components/report_question_preview.dart';
 import 'package:arbor_med/screens/admin/components/reports_dialog.dart';
 import 'package:arbor_med/services/admin_question_provider.dart';
@@ -207,5 +208,42 @@ void main() {
     await t.pumpAndSettle();
     expect(provider.questionReports.single.status, 'resolved');
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('coverage distinguishes missing content from a low hit rate with multiple answers', (t) async {
+    auth.apiService.read = (url) async {
+      expect(url, '/quiz/admin/questions/coverage?topicId=2');
+      return [{
+        'topicId': 2, 'nameEn': 'Heart failure', 'nameHu': 'Szívelégtelenség',
+        'levels': [{
+          'level': 2, 'ready': 1, 'pendingReports': 1, 'missingTranslation': 1,
+          'missingExplanation': 1, 'attempts': 3, 'correct': 1,
+          'questions': [
+            {'id': 8, 'titleEn': 'Ejection fraction', 'active': true, 'gradeable': true,
+              'missingTranslation': <String>[], 'missingExplanation': <String>[],
+              'attempts': 3, 'correct': 1, 'pendingReports': 0},
+            {'id': 9, 'titleEn': 'Cardiac output', 'active': true, 'gradeable': true,
+              'missingTranslation': ['hu'], 'missingExplanation': ['hu'],
+              'attempts': 0, 'correct': 0, 'pendingReports': 1},
+          ],
+        }],
+      }];
+    };
+    await t.pumpWidget(ChangeNotifierProvider.value(value: provider, child: const MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: QuestionCoverageDialog(topicId: 2)),
+    )));
+    await t.pumpAndSettle();
+    final labels = AppLocalizations.of(t.element(find.byType(QuestionCoverageDialog)))!;
+    expect(find.text('Heart failure'), findsOneWidget);
+    expect(find.text(labels.adminCoverageScore(33, 3)), findsOneWidget);
+    expect(find.text(labels.adminCoverageReports(1)), findsOneWidget);
+    await t.tap(find.text('${labels.adminLevel} 2'));
+    await t.pumpAndSettle();
+    final missing = find.ancestor(of: find.text('Cardiac output'), matching: find.byType(ListTile)).first;
+    expect(find.descendant(of: missing, matching: find.text(labels.adminCoverageNoAnswers)), findsOneWidget);
+    expect(find.descendant(of: missing, matching: find.text(labels.adminCoverageTranslationLanguages('Magyar'))), findsOneWidget);
+    expect(find.descendant(of: missing, matching: find.text(labels.adminCoverageExplanationLanguages('Magyar'))), findsOneWidget);
   });
 }

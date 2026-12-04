@@ -3692,6 +3692,18 @@ abstract class AppLocalizations {
   /// **'An explanation is missing in this language.'**
   String get quizNoAnswerExplanation;
 
+  /// No description provided for @quizFeedbackCorrectAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Correct answer: {answer}'**
+  String quizFeedbackCorrectAnswer(String answer);
+
+  /// No description provided for @quizFeedbackReviewConcept.
+  ///
+  /// In en, this message translates to:
+  /// **'Review {concept}.'**
+  String quizFeedbackReviewConcept(String concept);
+
   /// No description provided for @adminReportEditQuestion.
   ///
   /// In en, this message translates to:
@@ -3745,6 +3757,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Answer key: {answer}'**
   String adminReportSavedAnswer(String answer);
+
+  /// No description provided for @adminQuestionCoverage.
+  ///
+  /// In en, this message translates to:
+  /// **'Question bank coverage'**
+  String get adminQuestionCoverage;
+
+  /// No description provided for @adminCoverageLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load question bank coverage.'**
+  String get adminCoverageLoadFailed;
+
+  /// No description provided for @adminCoverageEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'There are no sections in this selection.'**
+  String get adminCoverageEmpty;
+
+  /// No description provided for @adminCoverageReady.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} active bilingual and scorable'**
+  String adminCoverageReady(int count);
+
+  /// No description provided for @adminCoverageReports.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} open reports'**
+  String adminCoverageReports(int count);
+
+  /// No description provided for @adminCoverageTranslations.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} missing translation'**
+  String adminCoverageTranslations(int count);
+
+  /// No description provided for @adminCoverageExplanations.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} missing explanation'**
+  String adminCoverageExplanations(int count);
+
+  /// No description provided for @adminCoverageNoAnswers.
+  ///
+  /// In en, this message translates to:
+  /// **'0 scored answers'**
+  String get adminCoverageNoAnswers;
+
+  /// No description provided for @adminCoverageScore.
+  ///
+  /// In en, this message translates to:
+  /// **'{rate}% correct across {attempts, plural, one{1 answer} other{{attempts} answers}}'**
+  String adminCoverageScore(int rate, int attempts);
+
+  /// No description provided for @adminCoverageInactive.
+  ///
+  /// In en, this message translates to:
+  /// **'Inactive'**
+  String get adminCoverageInactive;
+
+  /// No description provided for @adminCoverageUnscorable.
+  ///
+  /// In en, this message translates to:
+  /// **'Check answer key'**
+  String get adminCoverageUnscorable;
+
+  /// No description provided for @adminCoverageTranslationLanguages.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing translation: {languages}'**
+  String adminCoverageTranslationLanguages(String languages);
+
+  /// No description provided for @adminCoverageExplanationLanguages.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing explanation: {languages}'**
+  String adminCoverageExplanationLanguages(String languages);
 
   /// No description provided for @quizPracticeResults.
   ///

@@ -1948,6 +1948,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'An explanation is missing in this language.';
 
   @override
+  String quizFeedbackCorrectAnswer(String answer) {
+    return 'Correct answer: $answer';
+  }
+
+  @override
+  String quizFeedbackReviewConcept(String concept) {
+    return 'Review $concept.';
+  }
+
+  @override
   String get adminReportEditQuestion => 'Edit question';
 
   @override
@@ -1982,6 +1992,66 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String adminReportSavedAnswer(String answer) {
     return 'Answer key: $answer';
+  }
+
+  @override
+  String get adminQuestionCoverage => 'Question bank coverage';
+
+  @override
+  String get adminCoverageLoadFailed =>
+      'Could not load question bank coverage.';
+
+  @override
+  String get adminCoverageEmpty => 'There are no sections in this selection.';
+
+  @override
+  String adminCoverageReady(int count) {
+    return '$count active bilingual and scorable';
+  }
+
+  @override
+  String adminCoverageReports(int count) {
+    return '$count open reports';
+  }
+
+  @override
+  String adminCoverageTranslations(int count) {
+    return '$count missing translation';
+  }
+
+  @override
+  String adminCoverageExplanations(int count) {
+    return '$count missing explanation';
+  }
+
+  @override
+  String get adminCoverageNoAnswers => '0 scored answers';
+
+  @override
+  String adminCoverageScore(int rate, int attempts) {
+    String _temp0 = intl.Intl.pluralLogic(
+      attempts,
+      locale: localeName,
+      other: '$attempts answers',
+      one: '1 answer',
+    );
+    return '$rate% correct across $_temp0';
+  }
+
+  @override
+  String get adminCoverageInactive => 'Inactive';
+
+  @override
+  String get adminCoverageUnscorable => 'Check answer key';
+
+  @override
+  String adminCoverageTranslationLanguages(String languages) {
+    return 'Missing translation: $languages';
+  }
+
+  @override
+  String adminCoverageExplanationLanguages(String languages) {
+    return 'Missing explanation: $languages';
   }
 
   @override

@@ -1951,6 +1951,16 @@ class AppLocalizationsHu extends AppLocalizations {
   String get quizNoAnswerExplanation => 'Ezen a nyelven hiányzik a magyarázat.';
 
   @override
+  String quizFeedbackCorrectAnswer(String answer) {
+    return 'Helyes válasz: $answer';
+  }
+
+  @override
+  String quizFeedbackReviewConcept(String concept) {
+    return 'Érdemes átismételni: $concept.';
+  }
+
+  @override
   String get adminReportEditQuestion => 'Kérdés szerkesztése';
 
   @override
@@ -1985,6 +1995,60 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String adminReportSavedAnswer(String answer) {
     return 'Válaszkulcs: $answer';
+  }
+
+  @override
+  String get adminQuestionCoverage => 'Kérdésbank lefedettsége';
+
+  @override
+  String get adminCoverageLoadFailed =>
+      'A kérdésbank lefedettségének betöltése sikertelen.';
+
+  @override
+  String get adminCoverageEmpty => 'Ebben a kijelölésben nincsenek résztémák.';
+
+  @override
+  String adminCoverageReady(int count) {
+    return '$count aktív, kétnyelvű és pontozható kérdés';
+  }
+
+  @override
+  String adminCoverageReports(int count) {
+    return '$count nyitott hibajelzés';
+  }
+
+  @override
+  String adminCoverageTranslations(int count) {
+    return '$count hiányos fordítás';
+  }
+
+  @override
+  String adminCoverageExplanations(int count) {
+    return '$count hiányos magyarázat';
+  }
+
+  @override
+  String get adminCoverageNoAnswers => '0 pontozott válasz';
+
+  @override
+  String adminCoverageScore(int rate, int attempts) {
+    return '$rate% helyes $attempts válaszból';
+  }
+
+  @override
+  String get adminCoverageInactive => 'Inaktív';
+
+  @override
+  String get adminCoverageUnscorable => 'Ellenőrizendő válaszkulcs';
+
+  @override
+  String adminCoverageTranslationLanguages(String languages) {
+    return 'Hiányzó fordítás: $languages';
+  }
+
+  @override
+  String adminCoverageExplanationLanguages(String languages) {
+    return 'Hiányzó magyarázat: $languages';
   }
 
   @override

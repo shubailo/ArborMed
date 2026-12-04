@@ -32,7 +32,7 @@ class QuizController extends ChangeNotifier {
     if (_disposed || _apiService.userId != _userId) {
       throw StateError('The study account changed');
     }
-    await _apiService.post('/reports', {
+    await _apiService.post(ApiEndpoints.reportsBase, {
       'questionId': question['id'],
       if (question['content_revision'] case final int revision)
         'questionRevision': revision,

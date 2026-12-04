@@ -26,6 +26,7 @@ function includesLanguage(question, type, language) {
             return content.pairs.every(pair => ['left', 'right'].every(side => localized(pair?.[side], language)));
         }
         const options = decodeStoredAnswer(question.options);
+        if (language === 'hu' && options?.hu?.length !== options?.en?.length) return false;
         const rows = Array.isArray(options) && language === 'en' ? options : options?.[language];
         return Array.isArray(rows) && rows.length >= 2 && rows.every(row => splitPair(row) != null);
     }
@@ -34,6 +35,8 @@ function includesLanguage(question, type, language) {
     if (!['single_choice', 'multiple_choice'].includes(type)) return false;
     const source = optionSource(question);
     const rows = Array.isArray(source) ? source : source?.[language];
+    const other = source?.[language === 'en' ? 'hu' : 'en'];
+    if (Array.isArray(rows) && Array.isArray(other) && rows.length < other.length) return false;
     return Array.isArray(rows) && rows.length >= 2 && rows.every(row => Array.isArray(source)
         ? localized(row, language)
         : hasText(typeof row === 'string' ? row : row?.[language] ?? row?.label ?? row?.text));

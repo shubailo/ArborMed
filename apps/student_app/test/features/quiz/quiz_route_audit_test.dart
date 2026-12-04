@@ -10,6 +10,7 @@ import 'package:arbor_med/features/quiz/providers/submission_queue.dart';
 import 'package:arbor_med/features/quiz/screens/quiz_session_screen.dart';
 import 'package:arbor_med/features/quiz/widgets/questions/single_choice_renderer.dart';
 import 'package:arbor_med/features/quiz/widgets/questions/true_false_renderer.dart';
+import 'package:arbor_med/features/quiz/widgets/quiz_practice_summary.dart';
 import 'package:arbor_med/features/room/screens/room_screen.dart';
 import 'package:arbor_med/features/room/widgets/room_camera.dart';
 import 'package:arbor_med/generated/l10n/app_localizations.dart';
@@ -275,28 +276,37 @@ void main() {
         'explanation_hu': 'A pitvarok és a kamrák egymástól függetlenül működnek.',
       });
       when(api.post('/reports', any)).thenAnswer((_) async => {'reportId': 28});
-      when(api.get('/quiz/continuation/$cardiovascularLearningPathTopic')).thenAnswer((_) async => null);
+      when(api.get('/quiz/continuation/$cardiovascularLearningPathTopic')).thenAnswer((_) async => {
+        'nameEn': 'Cardiac conduction', 'nameHu': 'A szív ingerületvezetése',
+        'questionIds': [7], 'missedCount': 1,
+      });
       await t.pumpWidget(app(QuizSessionScreen(systemName: 'Cardiology',
           systemSlug: topic, initialData: item), lang: language));
       final prompt = find.text('Visible quiz question');
       final labels = AppLocalizations.of(t.element(prompt))!;
       final controller = t.element(prompt).read<QuizController>();
+      Future<void> render() async {
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 350));
+      }
       controller.selectAnswer('opt_first');
       await t.runAsync(controller.submitAnswer);
-      await t.pumpAndSettle();
+      await render();
       expect(find.text(labels.quizFeedbackReviewConcept(language == 'hu' ? 'az AV-disszociációt' : 'AV dissociation')), findsOneWidget);
       expect(find.text(labels.quizFeedbackCorrectAnswer(language == 'hu' ? 'Második' : 'True')), findsOneWidget);
       expect(find.text(language == 'hu' ? 'A pitvarok és a kamrák egymástól függetlenül működnek.'
           : 'The atria and ventricles beat independently.'), findsOneWidget);
+      await t.ensureVisible(find.text(labels.quizReportIssue));
+      await t.pump();
       await t.tap(find.text(labels.quizReportIssue));
-      await t.pumpAndSettle();
+      await render();
       await t.tap(find.byType(DropdownButtonFormField<String>));
-      await t.pumpAndSettle();
+      await render();
       await t.tap(find.text(labels.quizReportTranslation).last);
-      await t.pumpAndSettle();
+      await render();
       await t.enterText(find.byType(TextField), 'Example report');
       await t.tap(find.text(labels.quizReportSend));
-      await t.pumpAndSettle();
+      await render();
       verify(api.post('/reports', {
         'questionId': 7, 'questionRevision': 4, 'language': language,
         'reasonCategory': 'translation', 'description': 'Example report',
@@ -305,8 +315,8 @@ void main() {
       await t.ensureVisible(find.text(labels.quizFinishPractice));
       await t.pump();
       await t.tap(find.text(labels.quizFinishPractice));
-      await t.pumpAndSettle();
-      expect(find.text(labels.quizPracticeResults), findsOneWidget);
+      await render();
+      expect(find.byType(QuizPracticeSummary), findsOneWidget);
       expect(find.text(labels.quizReportIssue), findsOneWidget);
     });
   }
@@ -449,6 +459,7 @@ void main() {
       await tapLabel(language == 'hu' ? 'FOLYTATÁS' : 'CONTINUE');
       expect(find.text(strings.quizReviewPracticeCorrect(1)), findsOneWidget);
       expect(find.text(strings.quizQuestionsToReview), findsNothing);
+      expect(find.text(strings.quizReportIssue), findsOneWidget);
       expect(find.text(strings.quizContinueTopicPractice), findsOneWidget);
       await tapLabel(strings.quizReturnToRoom);
       await t.pump(const Duration(milliseconds: 500));

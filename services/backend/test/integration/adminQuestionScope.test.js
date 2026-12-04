@@ -104,7 +104,7 @@ const { app } = require('../../server');
     test('coverage shows gaps, scoped reports, and answer counts for the selected Bloom level', async () => {
         const complete = {...question(2), bloom_level:4, question_text_hu:'Melyik?', options_hu:['Első','Második'],
             explanation_en:'The first answer fits.', explanation_hu:'Az első válasz illik.'};
-        const incomplete = {...question(2), bloom_level:4};
+        const incomplete = {...question(2), bloom_level:4, question_text_hu:'Melyik?'};
         const included = [];
         for (const item of [complete, incomplete]) {
             const response = await call(11, path, 'POST', item);
@@ -113,6 +113,8 @@ const { app } = require('../../server');
         }
         const [full, gap] = included;
         try {
+            await pg.query('UPDATE questions SET options=$1 WHERE id=$2',
+                [{en:['A','B','C'],hu:['Első','Második']},gap]);
             await pg.query('INSERT INTO responses (question_id,is_correct) VALUES ($1,true),($1,false),($1,false),($1,NULL)', [full]);
             await pg.query(`INSERT INTO question_reports (question_id,user_id,status) VALUES ($1,14,'pending'),($1,14,'resolved')`, [gap]);
             const endpoint = `${path}/coverage?topicId=1`;
