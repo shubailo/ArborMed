@@ -7,7 +7,7 @@ const threshold = 20;
 const maxLevel = 4;
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 
-// The pilot assesses only forms whose text and choices are available in both
+// Assessment uses forms whose text and choices are available in both
 // languages. The normal question renderer may otherwise fall back to English.
 function bilingualQuestion(row) {
     const question = gradeableQuestion(row);
@@ -25,21 +25,68 @@ function bilingualQuestion(row) {
     return question;
 }
 
+// The old pilot roots remain separate so enrolled students keep their progress.
+const pilotRoot = alias => `(${alias}.nexus_metadata ->> 'bloom_progression') IS NOT DISTINCT FROM 'true'`;
+const assessmentCandidate = `q.active AND q.bloom_level BETWEEN 1 AND ${maxLevel}
+    AND q.question_type IN ('single_choice', 'multiple_choice', 'true_false')
+    AND NULLIF(BTRIM(q.question_text_en), '') IS NOT NULL
+    AND NULLIF(BTRIM(q.question_text_hu), '') IS NOT NULL`;
+const quizTopic = alias => `${alias}.slug <> 'ecg'`;
+
+async function listScopes() {
+    const { rows } = await db.query(`
+        WITH RECURSIVE scopes AS (
+            SELECT t.id, t.slug AS root_slug FROM topics t WHERE t.parent_id IS NULL AND ${quizTopic('t')}
+            UNION ALL
+            SELECT t.id, CASE WHEN ${pilotRoot('t')} THEN t.slug ELSE s.root_slug END
+            FROM scopes s JOIN topics t ON t.parent_id = s.id WHERE ${quizTopic('t')}
+        )
+        SELECT DISTINCT s.root_slug AS slug FROM scopes s
+        JOIN questions q ON q.topic_id = s.id WHERE ${assessmentCandidate}
+        ORDER BY slug
+    `);
+    return rows.map(row => row.slug);
+}
+
 async function findScope(userId, requestedSlug, client = db) {
     const { rows: [scope] } = await client.query(`
+        WITH RECURSIVE ancestors AS (
+            SELECT t.*, 0 AS depth, ARRAY[t.id] AS path FROM topics t WHERE t.slug = $2
+            UNION ALL
+            SELECT t.*, a.depth + 1, a.path || t.id
+            FROM ancestors a JOIN topics t ON t.id = a.parent_id WHERE NOT t.id = ANY(a.path)
+        ), root AS (
+            SELECT a.* FROM ancestors a
+            WHERE NOT EXISTS (SELECT 1 FROM ancestors e WHERE NOT (${quizTopic('e')}))
+            ORDER BY ${pilotRoot('a')} DESC,
+              CASE WHEN ${pilotRoot('a')} THEN a.depth ELSE -a.depth END
+            LIMIT 1
+        ), scope_topics AS (
+            SELECT r.id FROM root r
+            UNION
+            SELECT t.id FROM scope_topics s JOIN topics t ON t.parent_id = s.id
+            WHERE ${quizTopic('t')} AND NOT (${pilotRoot('t')})
+        ), requested_topics AS (
+            SELECT id FROM ancestors WHERE depth = 0
+            UNION
+            SELECT t.id FROM requested_topics r JOIN topics t ON t.parent_id = r.id
+            JOIN scope_topics s ON s.id = t.id
+        )
         SELECT root.id AS root_id, root.slug AS root_slug, root.name_en AS root_name_en,
                root.name_hu AS root_name_hu, requested.id AS requested_id, p.*,
-               latest.id::text AS progress_response_id
-        FROM topics requested
-        JOIN topics root ON root.id IN (requested.id, requested.parent_id)
+               latest.id::text AS progress_response_id,
+               ARRAY(SELECT id FROM scope_topics) AS topic_ids,
+               ARRAY(SELECT id FROM requested_topics) AS requested_topic_ids
+        FROM root JOIN ancestors requested ON requested.depth = 0
         LEFT JOIN user_topic_progress p ON p.user_id = $1 AND p.topic_slug = root.slug
         LEFT JOIN LATERAL (
             SELECT r.id FROM responses r
             WHERE r.user_id = $1 AND r.submission_result ->> 'topicSlug' = root.slug
             ORDER BY r.id DESC LIMIT 1
         ) latest ON true
-        WHERE requested.slug = $2 AND root.nexus_metadata ->> 'bloom_progression' = 'true'
-        ORDER BY (root.id = requested.id) DESC LIMIT 1`, [userId, requestedSlug]);
+        WHERE p.bloom_visit IS NOT NULL OR EXISTS (
+            SELECT 1 FROM questions q JOIN scope_topics s ON s.id = q.topic_id WHERE ${assessmentCandidate}
+        )`, [userId, requestedSlug]);
     return scope ?? null;
 }
 
@@ -56,16 +103,15 @@ function snapshot(progress) {
     };
 }
 
-async function levelQuestions(client, scope, level, userId = null, visit = null, requestedId = null) {
+async function levelQuestions(client, scope, level, userId = null, visit = null, topicIds = scope.topic_ids) {
     const { rows } = await client.query(`
         SELECT q.*, t.slug AS topic_slug,
                (r.id IS NOT NULL) AS bloom_spent
         FROM questions q JOIN topics t ON t.id = q.topic_id
         LEFT JOIN responses r ON r.user_id = $3 AND r.bloom_topic_slug = $4
                              AND r.bloom_visit = $5 AND r.question_id = q.id
-        WHERE (t.id = $1 OR t.parent_id = $1) AND q.active AND q.bloom_level = $2
-          AND ($6::int IS NULL OR t.id = $6)
-        ORDER BY q.id`, [scope.root_id, level, userId, scope.root_slug, visit, requestedId]);
+        WHERE t.id = ANY($1::int[]) AND q.active AND q.bloom_level = $2
+        ORDER BY q.id`, [topicIds, level, userId, scope.root_slug, visit]);
     return rows.map(bilingualQuestion).filter(Boolean);
 }
 
@@ -86,13 +132,21 @@ function progressFields(scope) {
 
 async function selectQuestion(userId, scope, excludedIds) {
     const { currentLevel } = snapshot(scope);
-    const requestedId = scope.requested_id === scope.root_id ? null : scope.requested_id;
-    const options = await levelQuestions(db, scope, currentLevel, userId, scope.bloom_visit ?? 0, requestedId);
+    const options = await levelQuestions(db, scope, currentLevel, userId, scope.bloom_visit ?? 0, scope.requested_topic_ids);
     const allowed = options.filter(question => !excludedIds.includes(question.id));
     const fresh = allowed.filter(question => !question.bloom_spent);
     const choices = fresh.length ? fresh : allowed;
     const question = choices[Math.floor(Math.random() * choices.length)];
-    if (!question) return null;
+    if (!question) {
+        const { rows } = await db.query(`
+            SELECT q.*, t.slug AS topic_slug FROM questions q
+            JOIN topics t ON t.id = q.topic_id
+            WHERE q.active AND q.topic_id = ANY($1::int[]) AND q.id <> ALL($2::int[])
+            ORDER BY abs(COALESCE(q.bloom_level, 1) - $3), q.bloom_level, q.id
+        `, [scope.requested_topic_ids, excludedIds, currentLevel]);
+        const practice = rows.find(row => gradeableQuestion(row));
+        return practice ? { ...practice, ...progressFields(scope), is_review: true, selectionReason: 'BLOOM_REVIEW' } : null;
+    }
     const assessment = !question.bloom_spent;
     return {
         ...question,
@@ -207,6 +261,6 @@ async function recommendation(userId, scope, client = db) {
 }
 
 module.exports = {
-    applyAnswer, bilingualQuestion, findScope, gradeProgress, maxLevel, progressFields,
+    applyAnswer, bilingualQuestion, findScope, gradeProgress, listScopes, maxLevel, progressFields,
     recommendation, selectQuestion, snapshot, threshold,
 };

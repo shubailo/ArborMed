@@ -1,21 +1,10 @@
-const quizLearningPathTopic = 'renal-system';
-const cardiovascularLearningPathTopic = 'cardiovascular-system';
-const quizLearningPathTopics = [quizLearningPathTopic, cardiovascularLearningPathTopic];
-
-String? quizLearningPathFor(String? slug) {
-  if (slug == null) return null;
-  for (final topic in quizLearningPathTopics) {
-    if (slug == topic || slug.startsWith('$topic-')) return topic;
-  }
-  return null;
-}
-
 class QuizContinuation {
   final String nameEn;
   final String? nameHu;
   final List<int> questionIds;
   final int missedCount;
   final int? ecgCaseId;
+  final String? progressTopicSlug;
   final QuizBloomProgress? bloomProgress;
 
   QuizContinuation.fromJson(Map<String, dynamic> json)
@@ -24,6 +13,7 @@ class QuizContinuation {
         questionIds = List<int>.unmodifiable(json['questionIds'] as List),
         missedCount = (json['missedCount'] as int?) ?? (json['questionIds'] as List).length,
         ecgCaseId = json['ecgCaseId'] as int?,
+        progressTopicSlug = json['progressTopicSlug'] as String?,
         bloomProgress = switch (json['bloomProgress']) {
           final Map<String, dynamic> progress => QuizBloomProgress.fromJson(progress),
           _ => null,

@@ -22,11 +22,11 @@ const { app } = require('../../server');
                 question_text_hu text, explanation_en text, explanation_hu text, options jsonb, correct_answer text,
                 type text, question_type text, difficulty int, bloom_level int, content jsonb, metadata jsonb, active boolean DEFAULT true,
                 updated_at timestamptz, created_at timestamptz DEFAULT now());
-            CREATE TEMP TABLE user_topic_progress(topic_slug text);
+            CREATE TEMP TABLE user_topic_progress(user_id int, topic_slug text, bloom_visit int);
             CREATE TEMP TABLE user_question_progress(question_id int);
             ALTER TABLE topics ADD FOREIGN KEY(parent_id) REFERENCES topics(id);
             ALTER TABLE questions ADD FOREIGN KEY(topic_id) REFERENCES topics(id);
-            CREATE TEMP TABLE responses(id serial, question_id int, is_correct boolean, user_answer text, user_id int, session_id int);
+            CREATE TEMP TABLE responses(id serial, question_id int, is_correct boolean, user_answer text, user_id int, session_id int, submission_result jsonb);
             CREATE TEMP TABLE quiz_sessions(id int, user_id int);
             CREATE TEMP TABLE user_activity(user_id int);
             CREATE TEMP TABLE password_resets(email text);
@@ -285,7 +285,7 @@ const { app } = require('../../server');
     test('existing progress and Nexus links retain their topic identity across edits and deletes', async () => {
         const {rows:[row]}=await pg.query("INSERT INTO topics(slug) VALUES('tracked') RETURNING id");
         const path=topics+'/'+row.id;
-        await pg.query("INSERT INTO user_topic_progress VALUES('tracked')");
+        await pg.query("INSERT INTO user_topic_progress (user_id, topic_slug) VALUES(14,'tracked')");
         expect((await call(12,path,'PUT',{slug:'replacement'})).status).toBe(409);
         await pg.query("DELETE FROM user_topic_progress WHERE topic_slug='tracked'");
         await pg.query('UPDATE topics SET nexus_metadata=$1 WHERE id=5',[{nexus_links:[{topic_slug:'tracked'}]}]);

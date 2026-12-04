@@ -3,7 +3,8 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { Pool } = require('pg');
 const db = require('../../src/config/db');
-const { submitAnswer, getNextQuestion, getTopics, getContinuation } = require('../../src/controllers/quizController');
+const { submitAnswer, getNextQuestion, getTopics, getContinuation, getLearningPaths } = require('../../src/controllers/quizController');
+const { getContinuation: getEcgContinuation } = require('../../src/controllers/ecgController');
 
 // Only the explicitly supplied test connection is used; the production config
 // (including its dotenv initialization) is never loaded.
@@ -49,8 +50,8 @@ integration('PostgreSQL quiz receipts and rewards', () => {
         is_correct boolean, response_time_ms int, quality int, selection_reason text, easiness_factor decimal, interval_days int, created_at timestamptz DEFAULT NOW());
       CREATE TABLE user_activity (user_id int, action text, metadata jsonb);
       CREATE TABLE ecg_diagnoses (id int PRIMARY KEY, code text);
-      CREATE TABLE ecg_cases (id int PRIMARY KEY, diagnosis_id int, difficulty text, findings_json jsonb);
-      CREATE TABLE ecg_practice_attempts (id serial PRIMARY KEY, user_id int, case_id int, diagnosis_correct boolean);
+      CREATE TABLE ecg_cases (id int PRIMARY KEY, diagnosis_id int, difficulty text, findings_json jsonb, secondary_diagnoses_ids int[]);
+      CREATE TABLE ecg_practice_attempts (id serial PRIMARY KEY, user_id int, case_id int, diagnosis_correct boolean, receipt jsonb);
       INSERT INTO users(id) VALUES (1), (2);
       INSERT INTO quiz_sessions VALUES (10,1);
       INSERT INTO topics(id,slug) VALUES (1,'test');
@@ -76,7 +77,8 @@ integration('PostgreSQL quiz receipts and rewards', () => {
   });
 
   beforeEach(async () => {
-    await pool.query(`TRUNCATE responses, user_activity, user_topic_progress, user_question_progress;
+    await pool.query(`TRUNCATE responses, user_activity, user_topic_progress, user_question_progress,
+      ecg_diagnoses, ecg_cases, ecg_practice_attempts;
       UPDATE users SET coins=0, daily_coins_earned=0, daily_coins_softcap_progress=0, last_coin_reset_date=NULL`);
     await pool.query('DELETE FROM questions WHERE id >= 100; DELETE FROM topics WHERE id >= 100');
     connections.clear();
@@ -114,6 +116,64 @@ integration('PostgreSQL quiz receipts and rewards', () => {
       error => { throw error; });
     return res.json.mock.calls[0][0];
   };
+
+  test('a new nested quiz topic enables Bloom automatically and ECG stays outside the catalog', async () => {
+    await pool.query(`
+      INSERT INTO topics VALUES
+        (115,'immunology',NULL,NULL,'Immunology','Immunológia'),
+        (116,'innate',115,NULL,'Innate immunity','Veleszületett immunitás'),
+        (117,'complement',116,NULL,'Complement','Komplement'),
+        (118,'ecg',NULL,NULL,'ECG','EKG');
+      INSERT INTO questions (id, topic_id, question_type, correct_answer, bloom_level, question_text_en, question_text_hu)
+      VALUES (115,117,'true_false','true',1,'Statement','Állítás'),
+             (118,118,'true_false','true',1,'ECG statement','EKG-állítás'),
+             (119,117,'true_false','true',2,'Older practice question',NULL);
+    `);
+    const res = { json: jest.fn(), set: jest.fn() };
+    await getLearningPaths({}, res, error => { throw error; });
+    expect(res.json).toHaveBeenCalledWith(['immunology']);
+
+    const question = await select('innate');
+    expect(question).toMatchObject({ id: 115, progressTopicSlug: 'immunology', currentBloom: 1 });
+    expect(question.bloomAssessmentToken).toBeDefined();
+    const receipt = await submit({ ...bloomAnswer(question), userAnswer: true });
+    expect(receipt).toMatchObject({ topicSlug: 'immunology', level_correct_count: 1,
+      adaptive: { bloomEligible: true } });
+    expect(await readContinuation(1, 'complement')).toMatchObject({
+      progressTopicSlug: 'immunology', bloomProgress: { currentLevel: 1, points: 1 },
+    });
+    const practice = await select('complement', [115]);
+    expect(practice).toMatchObject({ id: 119, currentBloom: 1, selectionReason: 'BLOOM_REVIEW' });
+    expect(practice.bloomAssessmentToken).toBeUndefined();
+    expect(await submit({ ...attempt(119), userAnswer: true })).toMatchObject({
+      level_correct_count: 1, adaptive: { bloomEligible: false },
+    });
+    expect((await select('ecg')).bloomAssessmentToken).toBeUndefined();
+  });
+
+  test('ECG recommends unfinished beginner, intermediate, and advanced cases in that order', async () => {
+    await pool.query(`
+      INSERT INTO ecg_cases (id, diagnosis_id, difficulty) VALUES
+        (1,1,'advanced'), (2,1,'intermediate'), (3,1,'beginner');
+    `);
+    const record = (caseId, correct) => pool.query(`
+      INSERT INTO ecg_practice_attempts (user_id, case_id, diagnosis_correct, receipt)
+      VALUES (1,$1,$2,'{"case":{"diagnosis_id":1,"secondary_diagnoses_ids":[]}}')
+    `, [caseId, correct]);
+    const next = async () => {
+      const res = { json: jest.fn(), set: jest.fn() };
+      await getEcgContinuation({ user: { id: 1 } }, res, error => { throw error; });
+      return res.json.mock.calls[0][0];
+    };
+    await record(1, false);
+    expect(await next()).toEqual({ caseId: 3, review: false });
+    await record(3, false);
+    expect(await next()).toEqual({ caseId: 3, review: true });
+    await record(3, true);
+    expect(await next()).toEqual({ caseId: 2, review: false });
+    await record(2, true);
+    expect(await next()).toEqual({ caseId: 1, review: true });
+  });
 
   async function seedBloom(levelOne = 26, levelTwo = 9) {
     await pool.query(`INSERT INTO topics VALUES
@@ -312,7 +372,7 @@ integration('PostgreSQL quiz receipts and rewards', () => {
         (103,102,'single_choice','Red','["Red","Blue"]',1),
         (104,102,'single_choice','Red','["Red","Blue"]',1);
       INSERT INTO ecg_diagnoses VALUES (1,'AVB_3'), (2,'OTHER');
-      INSERT INTO ecg_cases VALUES
+      INSERT INTO ecg_cases (id, diagnosis_id, difficulty, findings_json) VALUES
         (10,1,'beginner','{"history_en":"English only"}'),
         (11,1,'beginner','{"history_en":"Example","history_hu":"Példa"}'),
         (12,2,'beginner','{"history_en":"Example","history_hu":"Példa"}');

@@ -25,6 +25,7 @@ function readImportFile(req, res, next) {
 router.post('/start', protect, quizController.startSession);
 router.get('/next', protect, quizController.getNextQuestion);
 router.get('/continuation/:slug', protect, quizController.getContinuation);
+router.get('/learning-paths', protect, quizController.getLearningPaths);
 router.get('/topics', protect, topicController.getTopics);
 router.get('/question-types', protect, quizController.getQuestionTypes);
 router.post('/answer', protect, quizController.submitAnswer);

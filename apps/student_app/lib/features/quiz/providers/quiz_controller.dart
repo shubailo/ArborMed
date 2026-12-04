@@ -24,7 +24,7 @@ class QuizController extends ChangeNotifier {
   final _unobservedReceipts = <String>{};
   final _practiceAttempts = <String, QuizPracticeAttempt>{};
   Iterable<QuizPracticeAttempt> get practiceAttempts => _practiceAttempts.values;
-  bool get tracksLearningPath => quizLearningPathFor(systemSlug) != null;
+  bool get tracksLearningPath => systemSlug != 'review' && systemSlug != 'ecg';
   bool get isTargetedReview => _isReviewMode;
   bool get usesConfirmedBloom => _bloomResponseId != null;
   BigInt? _bloomResponseId;
@@ -54,7 +54,8 @@ class QuizController extends ChangeNotifier {
     if (_disposed || _apiService.userId != _userId) return null;
     try {
       final data = await _apiService
-          .get(ApiEndpoints.quizContinuation(quizLearningPathFor(systemSlug) ?? systemSlug))
+          .get(ApiEndpoints.quizContinuation(
+              usesConfirmedBloom ? (_progressTopic ?? systemSlug) : systemSlug))
           .timeout(const Duration(seconds: 4));
       if (_disposed || _apiService.userId != _userId) return null;
       if (data == null) return null;

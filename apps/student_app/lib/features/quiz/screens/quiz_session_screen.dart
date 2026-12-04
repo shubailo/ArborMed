@@ -275,7 +275,7 @@ class _QuizViewState extends State<_QuizView> with WidgetsBindingObserver {
                   ? snapshot.data : null,
               confirmedLevel: controller.usesConfirmedBloom ? state.currentBloomLevel : null,
               onContinue: (ids) => widget.onContinuePractice(ids,
-                  snapshot.data?.bloomProgress == null ? null : quizLearningPathFor(controller.systemSlug)),
+                  snapshot.data?.bloomProgress == null ? null : snapshot.data?.progressTopicSlug),
               onClose: () => Navigator.pop(context),
               onEcg: _openSuggestedEcg,
             ),

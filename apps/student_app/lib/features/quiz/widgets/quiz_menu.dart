@@ -12,7 +12,6 @@ import '../../ecg/screens/ecg_practice_screen.dart';
 import 'package:arbor_med/generated/l10n/app_localizations.dart';
 import 'package:arbor_med/theme/cozy_theme.dart';
 import 'package:arbor_med/services/audio_provider.dart';
-import '../models/quiz_learning_path.dart';
 import '../providers/submission_queue.dart';
 
 enum QuizMenuState { main, subjects, systems }
@@ -50,6 +49,8 @@ class _QuizMenuState extends State<_QuizMenu> {
   bool _reviewOpen = false;
   bool _selected = false;
   bool _recommendationsReady = false;
+  List<String> _learningPaths = const [];
+  final _changedPaths = <String>{};
   StreamSubscription<Map<String, dynamic>>? _quizReceipts;
   Timer? _quizRefresh;
 
@@ -63,20 +64,23 @@ class _QuizMenuState extends State<_QuizMenu> {
       final recommendations = [stats.fetchEcgContinuation()];
       if (widget.onReviewSelected != null) {
         _quizReceipts = context.read<SubmissionQueue?>()?.receipts.listen((receipt) {
-          if (quizLearningPathFor(receipt['topicSlug'] as String?) == null ||
+          final topic = receipt['topicSlug'];
+          if (topic is! String || !_learningPaths.contains(topic) ||
               receipt.containsKey('error')) {
             return;
           }
+          _changedPaths.add(topic);
           _quizRefresh?.cancel();
           _quizRefresh = Timer(const Duration(milliseconds: 250), () {
             if (mounted && stats.sessionRevision == widget.session) {
-              for (final topic in quizLearningPathTopics) {
-                unawaited(stats.fetchQuizContinuation(topic));
+              for (final changed in _changedPaths) {
+                unawaited(stats.fetchQuizContinuation(changed));
               }
+              _changedPaths.clear();
             }
           });
         });
-        recommendations.addAll(quizLearningPathTopics.map(stats.fetchQuizContinuation));
+        recommendations.add(_loadLearningPaths(stats));
       }
       unawaited(Future.wait(recommendations).then((_) {
         if (mounted && stats.sessionRevision == widget.session) {
@@ -84,6 +88,13 @@ class _QuizMenuState extends State<_QuizMenu> {
         }
       }));
     });
+  }
+
+  Future<void> _loadLearningPaths(StatsProvider stats) async {
+    final topics = await stats.fetchQuizLearningPaths();
+    if (!mounted || stats.sessionRevision != widget.session) return;
+    setState(() => _learningPaths = topics);
+    await Future.wait(topics.map(stats.fetchQuizContinuation));
   }
 
   @override
@@ -112,8 +123,10 @@ class _QuizMenuState extends State<_QuizMenu> {
       if (mounted && stats.sessionRevision == session) {
         unawaited(stats.fetchEcgContinuation());
         if (widget.onReviewSelected != null) {
-          for (final topic in quizLearningPathTopics) {
-            unawaited(stats.fetchQuizContinuation(topic));
+          for (final topic in _learningPaths) {
+            if (stats.quizContinuation(topic)?.ecgCaseId != null) {
+              unawaited(stats.fetchQuizContinuation(topic));
+            }
           }
         }
       }
@@ -286,7 +299,7 @@ class _QuizMenuState extends State<_QuizMenu> {
     }
     final reviewButton = _reviewButton();
     final practiceTopic = subject.hasDirectQuestions ||
-        (quizLearningPathTopics.contains(subject.slug) &&
+        (_learningPaths.contains(subject.slug) &&
             rows.any((row) => row['has_direct_questions'] == true));
     final empty = rows.isEmpty && !practiceTopic;
     return ListView.builder(
@@ -354,7 +367,7 @@ class _QuizMenuState extends State<_QuizMenu> {
 
   Widget _buildMainMenu() {
     final (quizRecommendations, ecg, ecgStatus) = context.select((StatsProvider stats) => (
-      [for (final topic in quizLearningPathTopics)
+      [for (final topic in _learningPaths)
         (topic, stats.quizContinuation(topic), stats.quizContinuationState(topic))],
       stats.ecgContinuation,
       stats.ecgContinuationState,

@@ -152,6 +152,14 @@ class StatsProvider with ChangeNotifier {
       failed: () => _summaryFailed = true,
       finish: () => _isLoading = false);
 
+  Future<List<String>> fetchQuizLearningPaths() async {
+    var topics = <String>[];
+    await _read('quizLearningPaths', ApiEndpoints.quizLearningPaths, (data) {
+      topics = (data as List).whereType<String>().toSet().toList();
+    }, timeout: _continuationTimeout);
+    return topics;
+  }
+
   Future<void> fetchQuizContinuation(String topic) => _read(
         'quizContinuation/$topic',
         ApiEndpoints.quizContinuation(topic),

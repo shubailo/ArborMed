@@ -24,6 +24,7 @@ class ApiEndpoints {
   static String quizContinuation(String slug) =>
       '$quizPrefix/continuation/${Uri.encodeComponent(slug)}';
   static const String quizTopics = '$quizPrefix/topics';
+  static const String quizLearningPaths = '$quizPrefix/learning-paths';
   static const String quizAdminTopics = '$quizPrefix/admin/topics';
   static const String quizAdminQuestions = '$quizPrefix/admin/questions';
   static const String quizStart = '$quizPrefix/start';

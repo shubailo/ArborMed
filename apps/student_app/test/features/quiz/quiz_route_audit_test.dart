@@ -4,7 +4,6 @@ import 'package:arbor_med/core/api_exceptions.dart';
 import 'package:arbor_med/core/models/user.dart';
 import 'package:arbor_med/database/database.dart';
 import 'package:arbor_med/features/ecg/screens/ecg_practice_screen.dart';
-import 'package:arbor_med/features/quiz/models/quiz_learning_path.dart';
 import 'package:arbor_med/features/quiz/providers/question_cache_service.dart';
 import 'package:arbor_med/features/quiz/providers/quiz_controller.dart';
 import 'package:arbor_med/features/quiz/providers/submission_queue.dart';
@@ -61,6 +60,9 @@ class _Audio extends ChangeNotifier implements AudioProvider {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
+
+const quizLearningPathTopic = 'renal-system';
+const cardiovascularLearningPathTopic = 'cardiovascular-system';
 
 void main() {
   late MockApiService api;
@@ -275,7 +277,8 @@ void main() {
         'progressResponseId': '9', 'question_text_en': 'First assessment at level one'});
       when(api.get('/quiz/questions/8')).thenAnswer((_) async => foundation);
       when(api.get('/quiz/continuation/renal-system')).thenAnswer((_) async => {
-        'topicSlug': topic, 'nameEn': nameEn, 'nameHu': nameHu, 'questionIds': [7],
+        'topicSlug': topic, 'progressTopicSlug': quizLearningPathTopic,
+        'nameEn': nameEn, 'nameHu': nameHu, 'questionIds': [7],
         'bloomProgress': {'currentLevel': 1, 'transition': 'DEMOTION', 'focusSlug': topic,
           'targetedReview': true, 'nameEn': nameEn, 'nameHu': nameHu, 'reviewQuestionIds': [8],
           'rootNameEn': 'Renal system', 'rootNameHu': 'A veseműködés kórélettana'},
@@ -414,7 +417,7 @@ void main() {
         final nameHu = offersEcg ? 'A szív ingerületvezetése' : 'Szívelégtelenség';
         final localizedName = language == 'hu' ? nameHu : nameEn;
         final topic = '$cardiovascularLearningPathTopic-$child';
-        when(api.get('/quiz/continuation/$cardiovascularLearningPathTopic')).thenAnswer((_) async => {
+        when(api.get('/quiz/continuation/$topic')).thenAnswer((_) async => {
           'topicSlug': topic, 'nameEn': nameEn, 'nameHu': nameHu,
           'missedCount': 2, 'questionIds': [8, 7],
           if (offersEcg) 'ecgCaseId': 12,

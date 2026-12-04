@@ -42,7 +42,7 @@ exports.getNextQuestion = catchAsync(async (req, res, next) => {
     const candidate = await pedagogicalEngine.getChallenge(userId, topic, [...seen], null, bloomScope);
     if (!candidate || seen.has(candidate.id)) break;
     seen.add(candidate.id);
-    question = bloomScope ? bloomProgression.bilingualQuestion(candidate) : gradeableQuestion(candidate);
+    question = gradeableQuestion(candidate);
   }
 
   if (!question) {
@@ -79,6 +79,10 @@ exports.getNextQuestion = catchAsync(async (req, res, next) => {
   });
 });
 
+exports.getLearningPaths = catchAsync(async (_req, res) => {
+  res.json(await bloomProgression.listScopes());
+});
+
 exports.getContinuation = catchAsync(async (req, res) => {
   const scope = await bloomProgression.findScope(req.user.id, req.params.slug);
   const bloomProgress = scope ? await bloomProgression.recommendation(req.user.id, scope) : null;
@@ -87,7 +91,8 @@ exports.getContinuation = catchAsync(async (req, res) => {
            t.slug AS "topicSlug", t.name_en AS "nameEn", t.name_hu AS "nameHu",
            t.nexus_metadata ->> 'practice_ecg_code' AS "ecgCode", latest.is_correct
     FROM topics root
-    JOIN topics t ON t.id = root.id OR t.parent_id = root.id
+    JOIN topics t ON CASE WHEN $3::int[] IS NULL
+       THEN t.id = root.id OR t.parent_id = root.id ELSE t.id = ANY($3::int[]) END
     JOIN questions q ON q.topic_id = t.id AND q.active
     JOIN LATERAL (
       SELECT r.id, r.is_correct
@@ -100,13 +105,13 @@ exports.getContinuation = catchAsync(async (req, res) => {
     ) latest ON true
     WHERE root.slug = $2
     ORDER BY latest.id DESC
-  `, [req.user.id, req.params.slug]);
+  `, [req.user.id, scope?.root_slug ?? req.params.slug, scope?.topic_ids ?? null]);
 
   res.set('Cache-Control', 'private, no-store');
   const practiced = rows.filter(gradeableQuestion);
   if (!practiced.length) return res.json(!scope ? null : {
     topicSlug: scope.root_slug, nameEn: scope.root_name_en, nameHu: scope.root_name_hu,
-    missedCount: 0, questionIds: [], bloomProgress,
+    missedCount: 0, questionIds: [], bloomProgress, progressTopicSlug: scope.root_slug,
   });
   // Rows are newest first, so an equal number of errors favors the subtopic
   // with the more recent missed question.
@@ -138,13 +143,13 @@ exports.getContinuation = catchAsync(async (req, res) => {
     ecgCaseId = suggested?.id;
   }
   res.json({
-    topicSlug: target?.topicSlug ?? req.params.slug,
+    topicSlug: target?.topicSlug ?? scope?.root_slug ?? req.params.slug,
     nameEn: target ? target.nameEn : root.rootNameEn,
     nameHu: target ? target.nameHu : root.rootNameHu,
     missedCount: selected.length,
     questionIds: selected.slice(0, 5).map(row => row.id),
     ...(ecgCaseId == null ? {} : { ecgCaseId }),
-    ...(bloomProgress ? { bloomProgress } : {}),
+    ...(bloomProgress ? { bloomProgress, progressTopicSlug: scope.root_slug } : {}),
   });
 });
 

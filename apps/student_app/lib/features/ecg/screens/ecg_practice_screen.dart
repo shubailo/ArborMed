@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
@@ -160,7 +158,11 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
       if (item.id == continuation?.caseId) recommended = item;
     }
     final another = cases.where((item) => item.id != _currentCase?.id).toList();
-    final available = another.isNotEmpty ? another : cases;
+    final available = (another.isNotEmpty ? another : cases).toList()
+      ..sort((a, b) {
+        final difficulty = a.difficultyRank.compareTo(b.difficultyRank);
+        return difficulty != 0 ? difficulty : a.id.compareTo(b.id);
+      });
     setState(() {
       _showFeedback = false;
       _feedbackReport = null;
@@ -195,10 +197,7 @@ class _ECGPracticeScreenState extends State<ECGPracticeScreen> {
       _interactedSections.clear();
       _triedSubmit = false;
 
-      _currentCase = recommended ??
-          (available.isEmpty
-              ? null
-              : available[Random().nextInt(available.length)]);
+      _currentCase = recommended ?? available.firstOrNull;
       _startTime = _currentCase == null ? null : DateTime.now();
       _currentPage = 0;
       if (_pageController.hasClients) {

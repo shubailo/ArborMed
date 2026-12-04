@@ -23,10 +23,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _Api extends Fake implements ApiService {
   final paths = <String>[];
+  List<String> learningPaths = ['renal-system', 'cardiovascular-system'];
   late Future<dynamic> Function(String) read;
   @override
   Future<dynamic> get(String path) {
     paths.add(path);
+    if (path == ApiEndpoints.quizLearningPaths) {
+      return Future.value(learningPaths);
+    }
     return read(path);
   }
 }
@@ -137,10 +141,11 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
   }
 
-  testWidgets('a fresh login only uses its own synchronized continuation', (t) async {
+  testWidgets('a new API-discovered topic uses only the signed-in learner’s continuation', (t) async {
     final old = Completer<dynamic>();
     final current = Completer<dynamic>();
-    const path = '/quiz/continuation/renal-system';
+    const path = '/quiz/continuation/immunology';
+    auth.apiService.learningPaths = ['immunology'];
     final fallback = auth.apiService.read;
     auth.apiService.read = (endpoint) {
       if (endpoint != path) return fallback(endpoint);
@@ -161,14 +166,14 @@ void main() {
     await frames(t);
     expect(find.text('Old topic'), findsNothing);
     current.complete({
-      'nameEn': 'Renal system',
-      'nameHu': 'A veseműködés kórélettana',
+      'nameEn': 'Immunology',
+      'nameHu': 'Immunológia',
       'questionIds': [17, 18],
     });
     await frames(t);
-    expect(find.text('A veseműködés kórélettana'), findsOneWidget);
+    expect(find.text('Immunológia'), findsOneWidget);
     await hit(t, 'Hibás kérdések ismétlése');
-    expect(selections, [('A veseműködés kórélettana', 'renal-system')]);
+    expect(selections, [('Immunológia', 'immunology')]);
     expect(reviewIds, [17, 18]);
   });
 

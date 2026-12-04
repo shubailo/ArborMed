@@ -98,7 +98,7 @@ describe('quizController Unit Tests', () => {
       db.query.mockImplementation((sql) => {
         if (sql.includes('SET reward_day')) return Promise.resolve({rows: [{ id: 999 }]});
         if (sql.includes('FROM quiz_sessions')) return Promise.resolve({ rows: [{ id: 123 }] });
-        if (typeof sql === 'string' && sql.includes('FROM questions')) {
+        if (typeof sql === 'string' && sql.includes('WHERE q.id = $1')) {
           return Promise.resolve({
             rows: [
               {
@@ -160,7 +160,7 @@ describe('quizController Unit Tests', () => {
 
       db.query.mockImplementation((sql) => {
         if (sql.includes('FROM quiz_sessions')) return Promise.resolve({ rows: [{ id: 123 }] });
-        if (typeof sql === 'string' && sql.includes('FROM questions')) {
+        if (typeof sql === 'string' && sql.includes('WHERE q.id = $1')) {
           return Promise.resolve({
             rows: [
               {

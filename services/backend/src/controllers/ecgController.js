@@ -155,9 +155,11 @@ async function practiceContinuation(client, userId) {
       SELECT c.id AS "caseId", (p.diagnosis_correct IS FALSE) AS review
       FROM ecg_cases c LEFT JOIN latest p ON p.case_id = c.id
       WHERE EXISTS (SELECT 1 FROM latest)
-      ORDER BY CASE WHEN p.diagnosis_correct IS FALSE THEN 0
-                    WHEN p.id IS NOT NULL AND p.diagnosis_correct IS NULL THEN 1
-                    WHEN p.id IS NULL THEN 2 ELSE 3 END,
+      ORDER BY (p.diagnosis_correct IS TRUE),
+        CASE WHEN p.diagnosis_correct IS DISTINCT FROM TRUE THEN
+          CASE c.difficulty WHEN 'beginner' THEN 0 WHEN 'intermediate' THEN 1 WHEN 'advanced' THEN 2 ELSE 3 END
+        END,
+        CASE WHEN p.diagnosis_correct IS FALSE THEN 0 WHEN p.id IS NOT NULL THEN 1 ELSE 2 END,
         CASE WHEN p.diagnosis_correct IS FALSE THEN p.id END DESC,
         CASE WHEN p.diagnosis_correct IS TRUE THEN p.id END ASC,
         c.id

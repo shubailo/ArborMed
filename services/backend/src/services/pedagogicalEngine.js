@@ -98,11 +98,13 @@ class PedagogicalEngine {
             WHERE uqp.user_id = $1 
             AND uqp.next_review_at <= NOW()
             AND q.active = TRUE
-            AND (t.slug = $2 OR t.parent_id = (SELECT id FROM topics WHERE slug = $2))
+            AND CASE WHEN $4::int[] IS NULL
+              THEN (t.slug = $2 OR t.parent_id = (SELECT id FROM topics WHERE slug = $2))
+              ELSE t.id = ANY($4::int[]) END
             AND ($3::int[] IS NULL OR q.id != ALL($3::int[]))
             ORDER BY uqp.next_review_at ASC, RANDOM()
             LIMIT 1
-        `, [userId, topicSlug, excludeParam]);
+        `, [userId, topicSlug, excludeParam, bloomScope?.requested_topic_ids ?? null]);
 
         if (dueReview.rows.length > 0) {
             if (bloomScope) return {
@@ -141,10 +143,12 @@ class PedagogicalEngine {
                 WHEN normalized.id ~ '^[0-9]{1,10}$' THEN normalized.id::bigint END
             JOIN topics target ON target.id = candidate.topic_id
             WHERE r.user_id = $1 AND r.is_correct = FALSE
-              AND (source.slug = $2 OR source.parent_id = (SELECT id FROM topics WHERE slug = $2))
+              AND CASE WHEN $5::int[] IS NULL
+                THEN (source.slug = $2 OR source.parent_id = (SELECT id FROM topics WHERE slug = $2))
+                ELSE source.id = ANY($5::int[]) END
               AND failed.bloom_level >= 3 AND failed.active AND candidate.active
               AND ($3::int[] IS NULL OR candidate.id != ALL($3::int[]))
-              AND ($4::int IS NULL OR target.id = $4 OR target.parent_id = $4)
+              AND ($4::int[] IS NULL OR target.id = ANY($4::int[]))
               AND NOT EXISTS (
                   SELECT 1 FROM responses newer
                   WHERE newer.user_id = r.user_id AND newer.question_id = r.question_id
@@ -156,7 +160,7 @@ class PedagogicalEngine {
               )
             ORDER BY r.created_at DESC, r.id DESC, RANDOM()
             LIMIT 1
-        `, [userId, topicSlug, excludeParam, bloomScope?.root_id ?? null]);
+        `, [userId, topicSlug, excludeParam, bloomScope?.topic_ids ?? null, bloomScope?.requested_topic_ids ?? null]);
 
         if (prerequisite.rows.length) {
             const { failed_id, ...question } = prerequisite.rows[0];
@@ -311,9 +315,11 @@ class PedagogicalEngine {
             FROM questions q
             JOIN topics t ON q.topic_id = t.id
             LEFT JOIN user_question_progress uqp ON q.id = uqp.question_id AND uqp.user_id = $1
-            WHERE (t.slug = $2 OR t.parent_id = (SELECT id FROM topics WHERE slug = $2))
+            WHERE CASE WHEN $3::int[] IS NULL
+              THEN (t.slug = $2 OR t.parent_id = (SELECT id FROM topics WHERE slug = $2))
+              ELSE t.id = ANY($3::int[]) END
             AND q.active = TRUE
-        `, [userId, topicSlug]);
+        `, [userId, topicSlug, assessment?.scope.topic_ids ?? null]);
 
         const { m_l12, m_l34, t_l12, t_l34 } = stats.rows[0];
         const num = (parseInt(m_l12 || 0) * 1.0) + (parseInt(m_l34 || 0) * 2.0);
@@ -490,6 +496,7 @@ class PedagogicalEngine {
             ON CONFLICT (user_id, topic_slug) DO UPDATE
             SET current_bloom_level = GREATEST(user_topic_progress.current_bloom_level, 2)
             WHERE user_topic_progress.current_bloom_level < 2 AND user_topic_progress.mastery_score = 0
+              AND user_topic_progress.bloom_visit IS NULL
         `, [userId, sourceTopicSlug]);
     }
 }

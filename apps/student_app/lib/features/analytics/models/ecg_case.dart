@@ -3,6 +3,12 @@ class ECGCase {
   final int diagnosisId;
   final String imageUrl;
   final String difficulty;
+  int get difficultyRank => switch (difficulty) {
+        'beginner' => 0,
+        'intermediate' => 1,
+        'advanced' => 2,
+        _ => 3,
+      };
   final Map<String, dynamic> findings;
   final String? diagnosisCode;
   final String? diagnosisName;
