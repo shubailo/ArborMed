@@ -1,5 +1,4 @@
 const inventoryController = require('../../src/controllers/inventoryController');
-const db = require('../../src/config/db');
 const AppError = require('../../src/utils/AppError');
 const { withTransaction } = require('../../src/utils/dbHelpers');
 

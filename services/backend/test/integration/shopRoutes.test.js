@@ -28,7 +28,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use('/shop', shop);
-  app.use((error, req, res, next) => res.sendStatus(error.statusCode ?? 500));
+  app.use((error, req, res, _next) => res.sendStatus(error.statusCode ?? 500));
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   base = 'http://127.0.0.1:' + server.address().port + '/shop';
